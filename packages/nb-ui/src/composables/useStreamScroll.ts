@@ -144,7 +144,10 @@ export function useStreamScroll(options: StreamScrollOptions): StreamScroll {
         knownScrollTop = top;
         following.value = atBottom(scroller);
         if (!readingPinned) {
-            schedule("capture", captureReading);
+            // 排队之后可能开始补载历史；更新前的锚点要留到 settle，不能被更新后的布局覆盖。
+            schedule("capture", () => {
+                if (!readingPinned) captureReading();
+            });
         }
         checkNearTop(scroller);
     }
