@@ -4,6 +4,10 @@ NeuroBook 应用（`@notnotype/neuro-book`）、Windows 桌面版与插件 SDK�
 
 ## [Unreleased]
 
+### 修复
+
+- 归档父对话后，子代理会话不会单独出现在会话面板、侧栏和首页的最近对话中。
+
 ## [0.19.2] - 2026-12-02
 
 ### 改动
