@@ -8,6 +8,28 @@ export type RootKind = "person" | "organization" | "line";
 export type MapEntity = {id: string; name: string; kind: RootKind | "event" | "plan" | "chapter" | "note"};
 export type RelationRow = {node: MapEntity; via?: "named" | "event" | "line" | "participant" | "placed" | "told"; label?: string; incoming?: boolean};
 type Index = {roots: RelationRow[]; branches: Map<string, RelationRow[]>};
+export type RelationEdge = {from: string; to: string; via: NonNullable<RelationRow["via"]> | "idea" | "causes" | "related"; label?: string};
+export type GraphItem = {node: MapEntity} | {edge: RelationEdge};
+const graphCache = perViewCache<GraphItem[]>();
+
+/** 树的双向投影还原为每条原始有向边，浏览器可按页读取全书，不逐个展开人物。 */
+export function relationGraph(view: CanonReadView, position: ReadPosition, mode: Mode): GraphItem[] {
+    return graphCache(view, JSON.stringify([position, mode]), () => {
+        const index = relationIndex(view, position, mode);
+        const nodes = new Map(index.roots.map(({node}) => [node.id, node]));
+        for (const c of view.changes({status: "active", order: "asc"})) nodes.set(c.id, {id: c.id, kind: c.kind === "plan" ? "plan" : "event", name: c.text});
+        const edges: GraphItem[] = [];
+        for (const [from, rows] of index.branches) {
+            for (const {node, via, label, incoming} of rows) {
+                // participant 是人物 → 事件／剧情线的反向分支。
+                if (!via || incoming || via === "participant") continue;
+                nodes.set(node.id, node);
+                edges.push({edge: {from, to: node.id, via, ...(label ? {label} : {})}});
+            }
+        }
+        return [...Array.from(nodes.values(), node => ({node})), ...edges];
+    });
+}
 const cached = perViewCache<Index>();
 
 /** 入边保留原方向与原称谓。人物和剧情线的关联须有同一个事件为据。 */

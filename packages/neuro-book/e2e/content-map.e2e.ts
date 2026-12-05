@@ -118,6 +118,59 @@ test("作品关系树可沿人物原地展开，补充构思，沿剧情线返�
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("多起点共享焦点、点图合并节点，命名连线可回树查看", async ({page}, info) => {
+    await openMap(page, "map-a");
+    await page.getByRole("radio", {name:"关系树",exact:true}).click();
+    const map = page.locator("[data-relation-map]");
+    const choose = async (name: string, field: string) => {
+        const box = map.getByRole("combobox",{name:field});
+        await box.click();
+        await box.fill(name);
+        await page.getByRole("option").filter({hasText:name}).first().click();
+    };
+    await choose("星瑕", "从人物或剧情线开始");
+    await map.getByRole("button",{name:"添加对照"}).click();
+    await choose("星瑾", "添加对照");
+    const columns = map.locator("[data-compare-root]");
+    const sister = columns.first().locator("li").filter({has:page.getByText("→ 妹妹",{exact:true})}).first();
+    await sister.getByRole("button",{name:"星瑾",exact:true}).click();
+    await expect(sister).toContainText("已在此路径");
+    await expect(columns.nth(1).locator(".root")).toHaveClass(/focused/u);
+    await map.getByRole("radio",{name:"点图",exact:true}).click();
+    const network = map.locator("[data-relation-network]");
+    const dot = (name: string) => network.locator("[data-dot]").and(network.getByRole("button",{name,exact:true}));
+    await expect(dot("星瑾")).toHaveCount(1);
+    await expect(dot("星瑾")).toHaveAttribute("aria-pressed","true");
+    await expect(network.locator(".details")).toContainText("← 妹妹");
+    await dot("做个好哥哥").press("Enter");
+    await network.getByRole("button",{name:"加入对照"}).click();
+    await network.getByRole("radio",{name:"所选起点"}).click();
+    await expect(dot("做个好哥哥")).toHaveCount(1);
+    await network.getByRole("button",{name:"连线",exact:true}).click();
+    await dot("星瑕").locator(".dot").dragTo(dot("做个好哥哥").locator(".dot"));
+    await map.getByRole("textbox",{name:"关系名称"}).fill("牵动结局");
+    await map.getByRole("button",{name:"保存",exact:true}).click();
+    await dot("做个好哥哥").press("Enter");
+    await expect(network.locator(".details")).toContainText("← 牵动结局");
+    await page.screenshot({path:info.outputPath("relation-network.png")});
+    await map.getByRole("radio",{name:"树形",exact:true}).click();
+    await expect(columns).toHaveCount(3);
+    await expect(sister).toContainText("已在此路径");
+    await expect(columns.first()).toContainText("→ 牵动结局");
+    await expect(columns.nth(2)).toContainText("← 牵动结局");
+    await page.setViewportSize({width:390,height:844});
+    await expect.poll(() => map.locator(".columns").evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await columns.nth(2).getByRole("button",{name:"移除对照「做个好哥哥」"}).click();
+    await expect(columns).toHaveCount(2);
+    await page.setViewportSize({width:1440,height:900});
+    await openMap(page, "map-b");
+    await page.getByRole("radio",{name:"关系树",exact:true}).click();
+    await map.getByRole("radio",{name:"点图",exact:true}).click();
+    await dot("做个好哥哥").press("Enter");
+    await expect(network.locator(".details")).not.toContainText("牵动结局");
+});
+
 test("从章节与空白处创作、多因一果、编辑关系与多章引用、刷新与跨窗口冲突", async ({page, browser}, info) => {
     test.setTimeout(120_000);
     await openMap(page, "map-a");
@@ -173,6 +226,13 @@ test("从章节与空白处创作、多因一果、编辑关系与多章引用�
     await board.getByRole("button", {name: "查看全图"}).click();
     await expect(board).toHaveAttribute("data-idea-state", "ready");
     await page.screenshot({path: info.outputPath("ideas-desktop.png")});
+    await map.getByRole("radio",{name:"关系树",exact:true}).click();
+    await map.getByRole("radio",{name:"点图",exact:true}).click();
+    const network = map.locator("[data-relation-network]");
+    await network.getByRole("button",{name:"驿站断粮",exact:true}).press("Enter");
+    await expect(network.locator(".details li").filter({hasText:"← 导致"})).toHaveCount(2);
+    await network.locator(".details").getByRole("button",{name:"暴雨冲毁桥墩"}).click();
+    await expect(network.locator(".details")).toContainText("第 1 章");
     await openMap(page, "map-a");
     await map.getByRole("button", {name: "map-a 第一卷", exact: true}).click();
     await chapter.getByRole("button", {name: "1 条灵感"}).click();

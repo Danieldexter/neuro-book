@@ -26,6 +26,7 @@ import {descriptor} from "../plugin";
 import {drafts} from "../testing/world";
 import {createPlotAuthorClient} from "./author";
 import type {PlotAuthorClient} from "./author";
+import type {GraphItem} from "../core/author/relation-map";
 import {plotLineMap} from "./content-map";
 import type {ContentMapTarget} from "./content-map";
 import {parseBinderMap, readBinderMap} from "./content-map-binder";
@@ -146,10 +147,30 @@ async function book(name: string) {
     const wrapper = mount(ContentMapPage, {props: {reads: reads!, client: client!, files, open: async (target) => {opened.push(target); return true;}}, global, attachTo: document.body});
     cleanups.push(() => wrapper.unmount());
     await waitUntil("作品目录读出", () => wrapper.text().includes(name));
-    return {wrapper, opened, files, ids, linked};
+    return {wrapper, opened, files, ids, linked, client:client!};
 }
 
 describe("内容导图的作品读取", () => {
+    it("点图跨页读全孤立节点与有向边，章节复用同一节点", async () => {
+        const {client, ids, linked} = await book("全图");
+        const items: GraphItem[] = [];
+        let cursor: string | undefined;
+        const seen = new Set<string>();
+        do {
+            const page = await client.call("relationGraph", {limit:2, cursor});
+            if (!page.ok) throw new Error(page.failure.code);
+            items.push(...page.value.items);
+            cursor = page.value.cursor;
+            if (cursor) { expect(seen.has(cursor)).toBe(false); seen.add(cursor); }
+        } while (cursor);
+        expect(seen.size).toBeGreaterThan(1);
+        const nodes = items.flatMap(item => "node" in item ? [item.node.id] : []);
+        expect(new Set(nodes).size).toBe(nodes.length);
+        expect(nodes).toContain(ids["tmp:empty"]);
+        expect(items).toContainEqual({edge:{from:ids["tmp:line"],to:linked["tmp:c1"],via:"event"}});
+        expect(items).toContainEqual({edge:{from:linked["tmp:c1"],to:"chapter:2",via:"placed"}});
+    });
+
     it("通过真实文件服务打开章节；剧情线沿真实关联到章节与变更，空线不补关系", async () => {
         const {wrapper, opened, ids, linked} = await book("甲书");
         await click(wrapper, "甲书");

@@ -15,7 +15,7 @@ import {authorGoals, personGoals} from "../core/author/goals";
 import type {AuthorHolder} from "../core/author/goals";
 import {authorLedger} from "../core/author/ledger";
 import {plotLines} from "../core/author/lines";
-import {relationIndex} from "../core/author/relation-map";
+import {relationGraph, relationIndex} from "../core/author/relation-map";
 import type {AuthorLedgerRow} from "../core/author/ledger";
 import type {AuthorExperienceItem} from "../core/author/experience";
 import {defaultPeople, secretsTable} from "../core/author/secrets";
@@ -172,6 +172,9 @@ export function remoteAuthor(canon: Pick<CanonProject, "snapshot">): RemoteImple
                     },
                 };
             }),
+            relationGraph: (input) => paged(input, {method: "author.relation-graph"}, ({view, position, mode}) => ({
+                items: relationGraph(view, position, mode), extra: {}, name: () => {},
+            })),
             relationMap: (input) => paged(input, {method: "author.relation-map", parent: input.parent ?? null, query: input.query ?? ""}, ({view, position, mode}) => {
                 const graph = relationIndex(view, position, mode);
                 const query = input.query?.trim().toLocaleLowerCase();

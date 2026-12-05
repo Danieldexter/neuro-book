@@ -82,7 +82,7 @@ if (props.files !== null) {
             <p v-if="openFailed" role="alert" class="mb-3 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.openFailed') }}</p>
             <p v-if="binder?.error" role="alert" class="mb-3 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.binderFailed') }} <Button size="sm" variant="ghost" @click="props.reads.retry()">{{ text('page.retry') }}</Button></p>
             <IdeaCanvas v-if="mode === 'ideas' && ideas" ref="canvas" :store="ideas" :chapters="chapters" @open="open" />
-            <RelationMap v-else-if="mode === 'relations'" :reads="reads" :client="client" :chapters="chapters" :get-drafts="props.getRelations" @open="open" />
+            <RelationMap v-else-if="mode === 'relations'" :reads="reads" :client="client" :chapters="chapters" :ideas="ideas" :get-drafts="props.getRelations" @open="open" />
             <p v-else-if="binder === null || binder.loading" role="status" aria-busy="true" class="py-8 text-[length:var(--text-sm)] text-[var(--text-muted)]">{{ text('page.loading') }}</p>
             <div v-else-if="binder.data && !binder.error" class="max-w-full overflow-x-auto pb-3" data-map-canvas>
                 <template v-if="mode === 'chapters'">

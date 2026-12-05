@@ -57,6 +57,21 @@
         "lines": "剧情线",
         "noLines": "还没有剧情线"
     },
+    "network": {
+        "view": "关系视图",
+        "tree": "树形",
+        "title": "点图",
+        "compare": "添加对照",
+        "drop": "移除对照「{{name}}」",
+        "scope": "点图范围",
+        "all": "全书",
+        "near": "所选起点",
+        "link": "连线",
+        "pickPair": "从一个节点拖向另一个节点，或依次选择两个节点。",
+        "pickTarget": "从「{{name}}」连到哪个节点？",
+        "pin": "加入对照",
+        "open": "打开原文"
+    },
     "relations": {
         "editRoot": "编辑起点",
         "removeRoot": "删除起点、关联和灵感",

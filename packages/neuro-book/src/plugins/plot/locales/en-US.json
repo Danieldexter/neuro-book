@@ -57,6 +57,21 @@
         "lines": "Plot lines",
         "noLines": "No plot lines yet"
     },
+    "network": {
+        "view": "Relationship view",
+        "tree": "Tree",
+        "title": "Network",
+        "compare": "Add comparison",
+        "drop": "Remove {{name}} from comparison",
+        "scope": "Network scope",
+        "all": "Whole book",
+        "near": "Selected roots",
+        "link": "Connect",
+        "pickPair": "Drag between two nodes or select them in order.",
+        "pickTarget": "Choose a destination for {{name}}.",
+        "pin": "Add to comparison",
+        "open": "Open source"
+    },
     "relations": {
         "editRoot": "Edit starting point",
         "removeRoot": "Delete starting point, links and ideas",

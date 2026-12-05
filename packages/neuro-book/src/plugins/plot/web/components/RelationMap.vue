@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, shallowRef, watch} from "vue";
-import {Button, Input, SearchSelect, Select, Textarea} from "@notnotype/nb-ui/components";
+import {Button, Input, SearchSelect, SegmentedControl, Select, Textarea} from "@notnotype/nb-ui/components";
 import type {CanonReads} from "nbook/plugins/canon/shared/reads";
 import type {MapEntity} from "../../core/author/relation-map";
 import type {PlotAuthorClient} from "../author";
@@ -10,20 +10,52 @@ import type {DraftRoot, RelationDrafts} from "../relation-drafts";
 import {useRelationRows} from "../relation-rows";
 import {usePlotText} from "../text";
 import RelationBranch from "./RelationBranch.vue";
+import RelationNetwork from "./RelationNetwork.vue";
+import type {IdeaBoard} from "../idea-board";
+import {relationNetwork} from "../relation-network";
 
-const props = defineProps<{reads: CanonReads; client: PlotAuthorClient; chapters: ReadonlyMap<string, ContentMapNode>; getDrafts?: (create: typeof createRelationDrafts) => RelationDrafts}>();
+const props = defineProps<{reads: CanonReads; client: PlotAuthorClient; chapters: ReadonlyMap<string, ContentMapNode>; ideas?: IdeaBoard; getDrafts?: (create: typeof createRelationDrafts) => RelationDrafts}>();
 const emit = defineEmits<{open: [target: ContentMapTarget]}>();
 const text = usePlotText();
 const drafts = props.getDrafts?.(createRelationDrafts);
+const ideaGraph = computed(() => relationNetwork([], props.chapters.keys(), undefined, props.ideas?.board.value));
 const writable = computed(() => drafts?.status.value === "ready" || drafts?.status.value === "saving");
 const selected = shallowRef<MapEntity | null>(null);
+const comparisons = shallowRef<MapEntity[]>([]);
+const columns = computed(() => selected.value ? [selected.value, ...comparisons.value] : comparisons.value);
+const focus = shallowRef<MapEntity | null>(null);
+const mode = shallowRef("tree");
+const visited = shallowRef(false);
+watch(mode, m => { if (m === "network") visited.value = true; });
+const compareQuery = shallowRef("");
+const adding = shallowRef(false);
+const compareRows = useRelationRows(props.reads, props.client, () => adding.value ? {query: compareQuery.value} : null);
+const compareOptions = computed(() => choices(compareRows, compareQuery.value).filter(n => !columns.value.some(c => c.id === n.id)));
+function addColumn(node: MapEntity) {
+    if (!selected.value) selected.value = node;
+    else if (!columns.value.some(c => c.id === node.id)) comparisons.value = [...comparisons.value, node];
+    focus.value = node;
+    adding.value = false;
+    compareQuery.value = "";
+}
+function dropColumn(id: string) {
+    const remaining = columns.value.filter(c => c.id !== id);
+    selected.value = remaining[0] ?? null;
+    comparisons.value = remaining.slice(1);
+    if (focus.value?.id === id) focus.value = selected.value;
+}
+function primary(node: MapEntity) {
+    comparisons.value = comparisons.value.filter(c => c.id !== node.id);
+    selected.value = node;
+    focus.value = node;
+}
 const owner = shallowRef<MapEntity | null>(null);
 const form = shallowRef<"root" | "note" | "edge" | null>(null);
 const editing = shallowRef("");
 const confirmRemove = shallowRef(false);
 const value = shallowRef("");
 const kind = shallowRef<"person" | "line">("person");
-const target = shallowRef<DraftRoot | null>(null);
+const target = shallowRef<MapEntity | null>(null);
 const inputArea = shallowRef<HTMLElement | null>(null);
 const query = shallowRef(""), targetQuery = shallowRef("");
 const roots = useRelationRows(props.reads, props.client, () => ({query: query.value}));
@@ -44,7 +76,7 @@ watch(available, nodes => {
 }, {immediate: true});
 function choose(id: string) {
     const root = available.value.find(n => n.id === id);
-    if (root) { selected.value = root; form.value = null; }
+    if (root) { primary(root); form.value = null; }
 }
 function edit(node: MapEntity | null, type: "root" | "edge" | "note", id = "", initial = "") {
     owner.value = node;
@@ -58,6 +90,10 @@ function edit(node: MapEntity | null, type: "root" | "edge" | "note", id = "", i
 }
 function extend(node: MapEntity) {
     edit(node, node.kind === "person" || node.kind === "line" || node.kind === "organization" ? "edge" : "note");
+}
+function connect(from: MapEntity, to: MapEntity) {
+    edit(from, "edge");
+    target.value = to;
 }
 function revise(id: string) {
     const data = drafts?.board.value;
@@ -81,15 +117,13 @@ function submit() {
         drafts.set(editing.value ? {...board, roots: board.roots.map(n => n.id === id ? node : n), edges: board.edges.map(edge => ({
             ...edge, from: edge.from.id === id ? node : edge.from, to: edge.to.id === id ? node : edge.to,
         }))} : {...board, roots: [...board.roots, node]});
-        selected.value = node;
+        primary(node);
         query.value = "";
     } else if (form.value === "note") {
         if (editing.value) drafts.set({...board, notes: board.notes.map(n => n.id === id ? {...n, text: name} : n)});
         else if (owner.value) drafts.set({...board, notes: [...board.notes, {owner: owner.value.id, text: name, id}]});
     } else if (form.value === "edge" && owner.value && target.value) {
-        const {kind: k, id: fromId, name: fromName} = owner.value;
-        if (k !== "person" && k !== "organization" && k !== "line") return;
-        const edge = {id, from: {kind: k, id: fromId, name: fromName} as DraftRoot, to: target.value, label: name};
+        const edge = {id, from: owner.value, to: target.value, label: name};
         drafts.set({...board, edges: editing.value ? board.edges.map(e => e.id === id ? edge : e) : [...board.edges, edge]});
     }
     form.value = null;
@@ -100,20 +134,28 @@ function remove() {
     const id = editing.value;
     if (form.value === "root") {
         if (!confirmRemove.value) { confirmRemove.value = true; return; }
-        selected.value = null;
-        drafts.set({roots: b.roots.filter(n => n.id !== id), edges: b.edges.filter(e => e.from.id !== id && e.to.id !== id), notes: b.notes.filter(n => n.owner !== id)});
+        dropColumn(id);
+        const removed = new Set([id, ...b.notes.filter(n => n.owner === id).map(n => n.id)]);
+        drafts.set({roots: b.roots.filter(n => n.id !== id), edges: b.edges.filter(e => !removed.has(e.from.id) && !removed.has(e.to.id)), notes: b.notes.filter(n => n.owner !== id)});
         query.value = "";
-    } else drafts.set({...b, edges: b.edges.filter(e => e.id !== id), notes: b.notes.filter(n => n.id !== id)});
+    } else drafts.set({...b, edges: b.edges.filter(e => e.id !== id && e.from.id !== id && e.to.id !== id), notes: b.notes.filter(n => n.id !== id)});
     form.value = null;
 }
 </script>
 <template>
     <section class="relation-map" data-relation-map>
+        <SegmentedControl v-model="mode" size="sm" :aria-label="text('network.view')" :options="[{value:'tree',label:text('network.tree')},{value:'network',label:text('network.title')}]" />
         <div class="tools">
             <SearchSelect size="sm" class="picker" :aria-label="text('relations.start')" :placeholder="text('relations.start')" :model-value="selected?.id ?? ''" :selected-label="selected?.name" :filter="false" :options="options(available)" @search="query = $event" @update:model-value="choose" />
             <Button v-if="roots.state.value?.more" variant="ghost" size="sm" @click="roots.more()">{{ text('page.moreUnknown') }}</Button>
+            <Button size="sm" variant="ghost" :aria-expanded="adding" @click="adding = !adding">{{ text('network.compare') }}</Button>
             <Button v-if="drafts" size="sm" :disabled="!writable" @click="edit(null, 'root')">{{ text('relations.newRoot') }}</Button>
             <Button v-if="selected?.id.startsWith('local:')" size="sm" variant="ghost" :disabled="!writable" @click="editRoot">{{ text('relations.editRoot') }}</Button>
+        </div>
+        <div v-if="adding" class="tools">
+            <SearchSelect size="sm" class="picker" :aria-label="text('network.compare')" :placeholder="text('network.compare')" model-value="" :filter="false" :options="options(compareOptions)" @search="compareQuery = $event" @update:model-value="id => { const n = compareOptions.find(c => c.id === id); if (n) addColumn(n) }" />
+            <Button v-if="compareRows.state.value?.more" size="sm" @click="compareRows.more()">{{ text('page.moreUnknown') }}</Button>
+            <Button v-if="compareRows.state.value?.error" size="sm" @click="reads.retry()">{{ text('page.retry') }}</Button>
         </div>
         <p v-if="roots.state.value?.error" role="alert">{{ text('relations.failed') }} <Button size="sm" @click="reads.retry()">{{ text('page.retry') }}</Button></p>
         <p v-else-if="roots.state.value?.loading && !selected" role="status">{{ text('page.loading') }}</p>
@@ -148,15 +190,25 @@ function remove() {
                 <Button v-if="editing" type="button" size="sm" variant="ghost" :disabled="!writable" @click="remove">{{ text(confirmRemove ? 'relations.removeRoot' : 'relations.remove') }}</Button>
             </div>
         </form>
-        <div v-if="selected" class="tree" tabindex="0" :aria-label="text('relations.title')">
-            <RelationBranch :key="selected.id" :node="selected" :path="[]" :chapters="chapters" :reads="reads" :client="client" :drafts="drafts" @open="emit('open', $event)" @edit="extend" @revise="revise" />
+        <div v-show="mode === 'tree'" class="columns" :class="{multiple: columns.length > 1}">
+            <section v-for="node in columns" :key="node.id" class="column" :data-compare-root="node.id">
+                <div v-if="columns.length > 1" class="heading"><strong>{{ node.name }}</strong><Button variant="ghost" size="sm" :aria-label="text('network.drop',{name:node.name})" @click="dropColumn(node.id)">×</Button></div>
+                <div class="tree" tabindex="0" :aria-label="node.name">
+                    <RelationBranch :node="node" :focus-id="focus?.id" :path="[]" :chapters="chapters" :reads="reads" :client="client" :drafts="drafts" :idea-graph="ideaGraph" @focus="focus = $event" @open="emit('open', $event)" @edit="extend" @revise="revise" />
+                </div>
+            </section>
         </div>
+        <RelationNetwork v-if="visited" v-show="mode === 'network'" :active="mode === 'network'" :reads="reads" :client="client" :chapters="chapters" :ideas="ideas" :drafts="drafts" :roots="columns" :focus="focus" :writable="writable" @focus="focus = $event" @compare="addColumn" @connect="connect" @revise="revise" @open="emit('open', $event)" />
     </section>
 </template>
 <style scoped>
 .relation-map { container:relation / inline-size; min-width:0; font-size:var(--text-sm); }
-.tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; }
 .picker { flex:1 1 12rem; max-width:24rem; }
-.tree { max-width:100%; max-height:64vh; overflow:auto; margin-top:12px; padding:16px 10px; border:1px solid var(--divider); border-radius:var(--radius-control); }
+.columns { display:flex; gap:8px; overflow-x:auto; margin-top:12px; }
+.column { min-width:0; flex:1 0 100%; border:1px solid var(--divider); border-radius:var(--radius-control); }
+.multiple .column { flex:1 0 min(16rem, 90%); container:relation / inline-size; }
+.heading { display:flex; align-items:center; justify-content:space-between; padding:4px 10px; border-bottom:1px solid var(--divider); }
+.tree { max-width:100%; max-height:64vh; overflow:auto; padding:16px 10px; }
 .draft-form { display:grid; max-width:30rem; gap:8px; padding:12px; margin-top:10px; border:1px solid var(--divider); border-radius:var(--radius-control); }
 </style>
