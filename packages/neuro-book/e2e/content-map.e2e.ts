@@ -134,15 +134,22 @@ for (const project of ["map-b","map-large"]) test(`首次打开全书点图可�
     const timing = await page.getByRole("radio",{name:"点图",exact:true}).evaluate(async button => {
         const start = performance.now();
         (button as HTMLElement).click();
-        let first = 0;
+        let first = 0, openingAngle = 0;
         for (;;) {
             await new Promise(requestAnimationFrame);
             const network = document.querySelector("[data-relation-network]");
             const dots = network?.querySelectorAll("[data-dot]");
-            if (dots?.length && !first) first = performance.now() - start;
+            if (dots?.length && !first) {
+                first = performance.now() - start;
+                const transform = getComputedStyle(network!.querySelector(".arriving")!).transform;
+                if (transform !== "none") {
+                    const matrix = new DOMMatrix(transform);
+                    openingAngle = Math.atan2(matrix.b,matrix.a)*180/Math.PI;
+                }
+            }
             if (first && !network?.querySelector('[role="status"]')) {
                 const [worker] = performance.getEntriesByName("network-layout-start");
-                return {nodes:dots!.length, first:Math.round(first), stable:Math.round(performance.now()-start), dataAndPrep:Math.round(worker.startTime-start)};
+                return {nodes:dots!.length, first:Math.round(first), stable:Math.round(performance.now()-start), dataAndPrep:Math.round(worker.startTime-start),openingAngle};
             }
             if (performance.now()-start > 15000) throw new Error("等待点图超时");
         }
@@ -153,9 +160,39 @@ for (const project of ["map-b","map-large"]) test(`首次打开全书点图可�
     }
     await info.attach("network-timing",{body:JSON.stringify(timing),contentType:"application/json"});
     console.log("network-timing", timing);
+    const network = page.locator("[data-relation-network]");
+    const field = network.locator(".arriving");
+    expect(timing.openingAngle).toBeLessThan(0);
+    expect(timing.openingAngle).toBeGreaterThanOrEqual(-4.01);
+    await field.evaluate(async el => { await Promise.all(el.getAnimations().map(anim => anim.finished)); });
+    await expect(field).toHaveCSS("transform","none");
+    // 放大中心区，使大作品里的人物也能被鼠标准确抓住。
+    await network.getByRole("button",{name:"放大画布"}).click();
+    const actor = network.locator('[data-dot][aria-label="星瑾"]');
+    const neighbour = network.locator('[data-dot][aria-label="星瑕"]');
+    const chapter = network.locator('[data-dot="chapter:1"]');
+    const position = (el:typeof actor) => el.evaluate(node => {
+        const r = node.querySelector(".dot")!.getBoundingClientRect();
+        return {x:r.x+r.width/2,y:r.y+r.height/2};
+    });
+    const start = await position(actor), other = await position(neighbour), distant = await position(chapter);
+    await page.mouse.move(start.x,start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x+50,start.y+12,{steps:8});
+    await expect.poll(async () => Math.abs((await position(actor)).x-start.x-50)).toBeLessThan(2);
+    await expect.poll(async () => (await position(neighbour)).x-other.x).toBeGreaterThan(4);
+    // 人物通过事件连到章节；章节也会被带动，位移弱于人物的直接邻居。
+    await expect.poll(async () => (await position(chapter)).x-distant.x).toBeGreaterThan(2);
+    expect((await position(chapter)).x-distant.x).toBeLessThan((await position(neighbour)).x-other.x);
+    await page.mouse.up();
+    await expect.poll(async () => (await position(actor)).x-start.x).toBeLessThan(49);
+    await expect.poll(async () => (await position(actor)).x-start.x).toBeGreaterThan(35);
+    await actor.locator(".dot").click();
+    await expect(actor).toHaveAttribute("aria-pressed","true");
 });
 
 test("多起点共享焦点、点图合并节点，命名连线可回树查看", async ({page}, info) => {
+    await page.emulateMedia({reducedMotion:"reduce"});
     await openMap(page, "map-a");
     await page.getByRole("radio", {name:"关系树",exact:true}).click();
     const map = page.locator("[data-relation-map]");
@@ -185,6 +222,7 @@ test("多起点共享焦点、点图合并节点，命名连线可回树查看",
     const network = map.locator("[data-relation-network]");
     const dot = (name: string) => network.locator("[data-dot]").and(network.getByRole("button",{name,exact:true}));
     await expect(dot("星瑾")).toHaveCount(1);
+    await expect(network.locator(".arriving")).toHaveCSS("animation-name","none");
     await expect(dot("星瑾")).toHaveAttribute("aria-pressed","true");
     await expect(network.locator(".details")).toContainText("← 妹妹");
     const personColor = await dot("星瑾").locator(".dot").evaluate(el => getComputedStyle(el).fill);
