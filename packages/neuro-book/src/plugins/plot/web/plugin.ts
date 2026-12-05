@@ -24,6 +24,7 @@ import {EDITOR_PAGES_POINT, OPEN_PAGE_COMMAND} from "nbook/plugins/editor/shared
 import type {EditorPageDeclaration} from "nbook/plugins/editor/shared/contracts";
 import type {EditorPageContext, EditorPageImplementation} from "nbook/plugins/editor/web/pages";
 import {filesKey} from "nbook/plugins/files/shared/contracts";
+import {storageKey} from "nbook/plugins/storage/shared/contracts";
 import {OPEN_VIEW_COMMAND, WORKBENCH_VIEWS_POINT} from "nbook/plugins/workbench/shared/contracts";
 import type {WrittenViewDeclaration} from "nbook/plugins/workbench/shared/views";
 import type {ViewImplementation} from "nbook/plugins/workbench/web/contracts";
@@ -34,6 +35,7 @@ import {plotText} from "../shared/text";
 import {createPlotAuthorClient} from "./author";
 import type {PlotAuthorClient} from "./author";
 import type {ContentMapTarget} from "./content-map";
+import type {IdeaBoard} from "./idea-board";
 import {tableTitle} from "./pages";
 import type {GoalsPageState, LedgerPageState, PlotTable, SecretsPageState} from "./pages";
 
@@ -64,7 +66,7 @@ const COMMAND_DECLARATIONS: Readonly<Record<string, WrittenCommandDeclaration>> 
     [OPEN_SECRETS_COMMAND]: {category: plotText("commands.category"), description: "Open the Who Knows What table: each secret, who knows it, what the reader knows, and how it will be revealed.", args: NO_ARGS, effect: "write", expose: {agent: "never"}},
     [OPEN_LEDGER_COMMAND]: {category: plotText("commands.category"), description: "Open the foreshadowing ledger: each foreshadowing thread, its stage, when it was last mentioned and what is planned next.", args: NO_ARGS, effect: "write", expose: {agent: "never"}},
     [OPEN_GOALS_COMMAND]: {category: plotText("commands.category"), description: "Open the goals table: each main character's goals, conflicts, progress and attitudes.", args: NO_ARGS, effect: "write", expose: {agent: "never"}},
-    [OPEN_MAP_COMMAND]: {category: plotText("commands.category"), description: "Browse existing chapters and plot-line links in a read-only content map.", args: NO_ARGS, effect: "write", expose: {agent: "never"}},
+    [OPEN_MAP_COMMAND]: {category: plotText("commands.category"), description: "Open the chapter map, plot lines and the project's idea canvas.", args: NO_ARGS, effect: "write", expose: {agent: "never"}},
     [SHOW_SIDEBAR_COMMAND]: {category: plotText("commands.category"), description: "Show the Plot view in the sidebar.", args: NO_ARGS, effect: "write", expose: {agent: "never"}},
 };
 
@@ -125,7 +127,7 @@ export const plotBrowserPlugin: PluginDefinition = {
         location: "browser",
         activationEvents: ["onStartup"],
         // 命令服务可选：只装读取层的测试窗口没有工作台，也没有命令。
-        dependencies: [{key: canonReadsKey}, {key: commandServiceKey, required: false}, {key: filesKey, required: false}],
+        dependencies: [{key: canonReadsKey}, {key: commandServiceKey, required: false}, {key: filesKey, required: false}, {key: storageKey, required: false}],
         contributions: [
             {capability: WORKBENCH_VIEWS_POINT, id: SIDEBAR_VIEW, declaration: SIDEBAR_DECLARATION},
             {capability: EDITOR_PAGES_POINT, id: SECRETS_PAGE, declaration: TABLE_PAGE},
@@ -143,6 +145,9 @@ export const plotBrowserPlugin: PluginDefinition = {
             const commands = resolved.status === "resolved" ? resolved.instance : null;
             const resolvedFiles = await context.services.resolve(filesKey);
             const files = resolvedFiles.status === "resolved" ? resolvedFiles.instance : null;
+            const storage = await context.services.resolve(storageKey);
+            let ideas: IdeaBoard | undefined;
+            const getIdeas = storage.status === "resolved" ? (create: typeof import("./idea-board").createIdeaBoard) => ideas ??= create(storage.instance) : undefined;
             const client = createPlotAuthorClient(() => context.remote);
             const execute = (id: string, args: unknown): void => void commands?.execute(id, args);
             const open = (id: string): void => execute(OPEN_ENTRY_COMMAND, {id});
@@ -190,7 +195,7 @@ export const plotBrowserPlugin: PluginDefinition = {
                         [SECRETS_PAGE]: tablePage<SecretsPageState>("secrets", () => import("./components/SecretsPage.vue"), () => ({position: "", planned: false, segment: "all", people: null}), {reads, client, open}, shown),
                         [LEDGER_PAGE]: tablePage<LedgerPageState>("ledger", () => import("./components/LedgerPage.vue"), () => ({position: "", planned: false, segment: "unpaid"}), {reads, client, open}, shown),
                         [GOALS_PAGE]: tablePage<GoalsPageState>("goals", () => import("./components/GoalsPage.vue"), () => ({position: "", planned: false, holder: null, finished: false, collapsed: []}), {reads, client, open}, shown),
-                        [MAP_PAGE]: tablePage("map", () => import("./components/ContentMapPage.vue"), () => ({}), {reads, client, files, open: openMapTarget}, shown),
+                        [MAP_PAGE]: tablePage("map", () => import("./components/ContentMapPage.vue"), () => ({}), {reads, client, files, getIdeas, open: openMapTarget}, shown),
                     },
                     [COMMANDS_POINT]: commandImplementations,
                     [CANON_TAG_VIEWS_POINT]: {

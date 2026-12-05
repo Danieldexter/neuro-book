@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onScopeDispose, shallowRef} from "vue";
+import {computed, nextTick, onScopeDispose, shallowRef} from "vue";
 import {Button, SegmentedControl} from "@notnotype/nb-ui/components";
 
 import type {CanonReads} from "nbook/plugins/canon/shared/reads";
@@ -7,12 +7,15 @@ import type {FilesService} from "nbook/plugins/files/shared/contracts";
 
 import type {PlotAuthorClient} from "../author";
 import {readBinderMap} from "../content-map-binder";
-import type {ContentMapTarget} from "../content-map";
+import type {ContentMapNode, ContentMapTarget} from "../content-map";
+import {createIdeaBoard} from "../idea-board";
+import type {IdeaBoard} from "../idea-board";
+import IdeaCanvas from "./IdeaCanvas.vue";
 import {usePlotText} from "../text";
 import ContentMapTree from "./ContentMapTree.vue";
 import PlotLineMap from "./PlotLineMap.vue";
 
-const props = defineProps<{reads: CanonReads; client: PlotAuthorClient; files: Pick<FilesService, "read" | "list" | "watch"> | null; open: (target: ContentMapTarget) => Promise<boolean>; state?: object}>();
+const props = defineProps<{reads: CanonReads; client: PlotAuthorClient; files: Pick<FilesService, "read" | "list" | "watch"> | null; getIdeas?: (create: typeof createIdeaBoard) => IdeaBoard; open: (target: ContentMapTarget) => Promise<boolean>; state?: object}>();
 const text = usePlotText();
 const mode = shallowRef("chapters");
 const revision = shallowRef(0);
@@ -20,7 +23,38 @@ const lineLimit = shallowRef(100);
 const openFailed = shallowRef(false);
 const binder = props.reads.useExternal("content-map-binder", () => ({revision: revision.value}), async () => props.files === null ? {ok: false, failure: {code: "unavailable"}} : readBinderMap(props.files));
 const lines = props.reads.useExternal("plotLines", () => mode.value === "lines" ? {} : null, (input) => props.client.call("plotLines", input));
-const options = computed(() => [{value: "chapters", label: text("map.chapters")}, {value: "lines", label: text("sidebar.lines")}]);
+const ideas = props.reads.connection.value === "no-project" ? undefined : props.getIdeas?.(createIdeaBoard);
+const canvas = shallowRef<InstanceType<typeof IdeaCanvas> | null>(null);
+const options = computed(() => [{value: "chapters", label: text("map.chapters")}, {value: "lines", label: text("sidebar.lines")}, ...(ideas ? [{value: "ideas", label: text("ideas.title")}] : [])]);
+const chapters = computed(() => {
+    const result = new Map<string, ContentMapNode>();
+    const map = binder.value?.data;
+    if (!map) return result;
+    const byFile = new Map(map.chapters.flatMap(n => n.target?.kind === "file" ? [[n.target.address, n.id] as const] : []));
+    function walk(nodes: readonly ContentMapNode[]) {
+        for (const n of nodes) {
+            if (n.kind === "chapter") result.set(n.target?.kind === "file" ? byFile.get(n.target.address) ?? n.id : n.id, n);
+            walk(n.children);
+        }
+    }
+    walk(map.nodes);
+    return result;
+});
+const chapterCounts = computed(() => {
+    const counts = new Map<string, number>();
+    for (const card of ideas?.board.value.cards ?? []) for (const id of card.chapters) {
+        const node = chapters.value.get(id);
+        if (node) counts.set(node.id, (counts.get(node.id) ?? 0) + 1);
+    }
+    return counts;
+});
+async function chapterIdeas(node: ContentMapNode, add: boolean) {
+    const id = [...chapters.value].find(([, n]) => n.id === node.id)?.[0];
+    if (!id) return;
+    mode.value = "ideas";
+    await nextTick();
+    canvas.value?.fromChapter(id, add);
+}
 const open = async (target: ContentMapTarget): Promise<void> => {
     openFailed.value = false;
     try {
@@ -45,14 +79,15 @@ if (props.files !== null) {
             <SegmentedControl class="mb-4" size="sm" :aria-label="text('map.mode')" :options="options" v-model="mode" />
             <p v-if="openFailed" role="alert" class="mb-3 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.openFailed') }}</p>
             <p v-if="binder?.error" role="alert" class="mb-3 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.binderFailed') }} <Button size="sm" variant="ghost" @click="props.reads.retry()">{{ text('page.retry') }}</Button></p>
-            <p v-if="binder === null || binder.loading" role="status" aria-busy="true" class="py-8 text-[length:var(--text-sm)] text-[var(--text-muted)]">{{ text('page.loading') }}</p>
+            <IdeaCanvas v-if="mode === 'ideas' && ideas" ref="canvas" :store="ideas" :chapters="chapters" @open="open" />
+            <p v-else-if="binder === null || binder.loading" role="status" aria-busy="true" class="py-8 text-[length:var(--text-sm)] text-[var(--text-muted)]">{{ text('page.loading') }}</p>
             <div v-else-if="binder.data && !binder.error" class="max-w-full overflow-x-auto pb-3" data-map-canvas>
                 <template v-if="mode === 'chapters'">
                     <div v-if="binder.data.nodes.length === 0" class="py-8 text-[length:var(--text-sm)] text-[var(--text-muted)]">
                         <p>{{ text('map.noChapters') }}</p>
                         <Button class="mt-2" size="sm" variant="ghost" @click="mode = 'lines'">{{ text('map.showLines') }}</Button>
                     </div>
-                    <ContentMapTree v-else :nodes="binder.data.nodes" @open="open" />
+                    <ContentMapTree v-else :nodes="binder.data.nodes" :counts="ideas?.status.value === 'ready' || ideas?.status.value === 'saving' ? chapterCounts : undefined" @open="open" @add-idea="chapterIdeas($event, true)" @show-ideas="chapterIdeas($event, false)" />
                 </template>
                 <template v-else>
                     <p v-if="lines?.error" role="alert" class="py-2 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.linesFailed') }} <Button size="sm" variant="ghost" @click="props.reads.retry()">{{ text('page.retry') }}</Button></p>

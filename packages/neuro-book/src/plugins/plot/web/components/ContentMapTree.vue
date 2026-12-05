@@ -5,8 +5,8 @@ import {Button} from "@notnotype/nb-ui/components";
 import type {ContentMapNode, ContentMapTarget} from "../content-map";
 import {usePlotText} from "../text";
 
-const props = withDefaults(defineProps<{nodes: readonly ContentMapNode[]; nested?: boolean}>(), {nested: false});
-const emit = defineEmits<{open: [target: ContentMapTarget]}>();
+const props = withDefaults(defineProps<{nodes: readonly ContentMapNode[]; nested?: boolean; counts?: ReadonlyMap<string, number>}>(), {nested: false});
+const emit = defineEmits<{open: [target: ContentMapTarget]; addIdea: [node: ContentMapNode]; showIdeas: [node: ContentMapNode]}>();
 const expanded = shallowRef<ReadonlySet<string>>(new Set());
 const limit = shallowRef(100);
 const text = usePlotText();
@@ -33,8 +33,12 @@ const toggle = (id: string): void => {
                 <span class="shrink-0 px-2 text-[length:var(--text-xs)] tabular-nums text-[var(--text-muted)]">
                     {{ node.kind === 'chapter' && !node.target ? text('map.missingText') : node.kind === 'written' ? text('map.written') : node.kind === 'plan' ? text('map.plan') : node.children.length || '' }}
                 </span>
+                <template v-if="props.counts && node.kind === 'chapter'">
+                    <Button size="sm" variant="ghost" @click="emit('addIdea', node)">{{ text('ideas.addShort') }}</Button>
+                    <Button v-if="props.counts.get(node.id)" size="sm" variant="ghost" @click="emit('showIdeas', node)">{{ text('ideas.count', {count: props.counts.get(node.id) ?? 0}) }}</Button>
+                </template>
             </div>
-            <ContentMapTree v-if="node.children.length > 0 && expanded.has(node.id)" :nodes="node.children" nested @open="emit('open', $event)" />
+            <ContentMapTree v-if="node.children.length > 0 && expanded.has(node.id)" :nodes="node.children" :counts="props.counts" nested @open="emit('open', $event)" @add-idea="emit('addIdea', $event)" @show-ideas="emit('showIdeas', $event)" />
         </li>
         <li v-if="props.nodes.length > limit" class="py-2"><Button size="sm" variant="ghost" @click="limit += 100">{{ text('page.more', {count: props.nodes.length - limit}) }}</Button></li>
     </ul>
