@@ -218,10 +218,10 @@ describe("打开会话（输出 5）", () => {
             openPath = resolve;
         });
         const gated = new Proxy(first.client, {get(target, key, receiver) {
-            if (key !== "path") return Reflect.get(target, key, receiver);
+            if (key !== "pathPage") return Reflect.get(target, key, receiver);
             return async (input: never) => {
                 await pathGate;
-                return target.path(input);
+                return target.pathPage(input);
             };
         }}) as SessionsClient;
         const h = await harness(w, {remote: gated});
@@ -237,6 +237,56 @@ describe("打开会话（输出 5）", () => {
         expect(h.ctx().availability.status).toBe("ready");
         first.host.act({type: "input.submit", batchKey: approvals(first.ctx())[0]!.id, resolutions: {kind: "approval", decision: "allow"}});
         await idle(first);
+    });
+
+    test("长路径先显示最近回合；补齐期间的帧不漏不重，上滚补历史后新回复不挤走正在读的开头", async () => {
+        const w = await world();
+        const first = await started(w);
+        const id = first.host.sessionId.value!;
+        const view = w.service.session(id);
+        for (let round = 0; round < 25; round += 1) {
+            endpoint.script(`第 ${String(round)} 答`);
+            const sent = await view.send({commandId: crypto.randomUUID(), input: {text: `第 ${String(round)} 问`}});
+            if (!sent.ok || sent.value.runId === null) throw new Error("seed run failed");
+            await view.waitRun(sent.value.runId);
+        }
+        let release = () => undefined as void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        let reads = 0;
+        const gated = new Proxy(first.client, {get(target, key, receiver) {
+            if (key !== "pathPage") return Reflect.get(target, key, receiver);
+            return async (input: Parameters<SessionsClient["pathPage"]>[0]) => {
+                reads += 1;
+                if (reads === 2) await gate;
+                return target.pathPage(input);
+            };
+        }}) as SessionsClient;
+        const h = await harness(w, {remote: gated});
+        const opening = h.host.open(id);
+        await until("最近回合先可读", () => assistants(h.ctx().messages).at(-1)?.text === "第 24 答");
+        expect(h.ctx().availability.status).toBe("loading");
+        expect(h.ctx().messages.some((message) => message.kind === "user" && message.blocks.some((block) => block.kind === "text" && block.text === "第 0 问"))).toBe(false);
+        expect(h.ctx().interaction.canMutateHistory).toBe(false);
+        endpoint.script({chunks: ["补齐期间", "到达的", "回复"]});
+        const sent = await view.send({commandId: crypto.randomUUID(), input: {text: "别的窗口发来"}});
+        if (!sent.ok || sent.value.runId === null) throw new Error("live run failed");
+        await view.waitRun(sent.value.runId);
+        release();
+        await opening;
+        await until("缓冲的回复已到位", () => assistants(h.ctx().messages).at(-1)?.text === "补齐期间到达的回复");
+        expect(h.ctx().availability.status).toBe("ready");
+        expect(h.ctx().interaction.canMutateHistory).toBe(true);
+        expect(h.ctx().history.hasMore).toBe(true);
+        h.host.act({type: "history.loadPrevious"});
+        await until("历史补载完成", () => !h.ctx().history.loading);
+        expect(h.ctx().history.hasMore).toBe(false);
+        expect(h.ctx().messages).toHaveLength(52);
+        expect(new Set(h.ctx().messages.map((message) => message.id)).size).toBe(52);
+        const start = h.ctx().messages[0]!.id;
+        endpoint.script("新一条");
+        h.host.act({type: "composer.submit", text: "继续", delivery: "prompt"});
+        await until("新回复已到位", () => assistants(h.ctx().messages).at(-1)?.text === "新一条");
+        expect(h.ctx().messages[0]!.id).toBe(start);
     });
 
     test("最近用过的会话不在了：显示未选择，记录清掉", async () => {

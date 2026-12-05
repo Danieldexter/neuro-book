@@ -10,7 +10,7 @@
  * 用 `bun test` 跑真实的服务端（`agentWorld`），所以这里不导入 `.vue`。
  */
 
-import {computed, ref, shallowRef, watch} from "vue";
+import {computed, nextTick, ref, shallowRef, watch} from "vue";
 import type {ComputedRef, ShallowRef} from "vue";
 
 import {createAgentContext, createKernelTranscript} from "@notnotype/nb-agent-ui";
@@ -372,6 +372,9 @@ type Current = {
     failed: {readonly code: string} | null;
     /** 快照和路径还没到：视图显示加载中，不说“还没有消息”。 */
     loading: boolean;
+    /** 已加载的历史只按需进入视图；完整路径仍用于事项、编辑锚点和上下文。 */
+    firstVisible: string | null;
+    historyLoading: boolean;
     /** 树上的分叉；空闲时取，运行中不会变。 */
     branchPoints: readonly BranchPoint[];
     /** 后代与它们的进度（`treeChanged` 推整份）：卡片、停靠区里后代的事项、`activeCalls` 都读它。 */
@@ -577,23 +580,44 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         return null;
     }
 
-    /** 固定叶子分页取路径（打开、切分支时；回退后不能把各分支的日志接在一起）。 */
+    /**
+     * 固定叶子向前补路径。先显示最近一段完整运行，完整路径到齐后才开放输入，避免漏掉早先的待答事项或编辑锚点。
+     * 每次重建换一个标记：切分支、重连或切会话之后，旧页不再覆盖新路径。
+     */
     async function loadPath(target: Current, leaf: string | null): Promise<boolean> {
-        const events: unknown[] = [];
-        let from = 0;
+        const pages: unknown[][] = [];
+        const token = ++pathGeneration;
+        let next = leaf;
+        let previewed = false;
         for (;;) {
-            const page = await remote.path({sessionId: target.id, leaf, from});
+            const page = await remote.pathPage({sessionId: target.id, leaf: next});
+            if (current !== target || token !== pathGeneration) return false;
             if (!page.ok) return false;
+            const events: unknown[] = [];
             for (const item of page.value.items) {
                 const event = await eventOf(target.id, item);
+                if (current !== target || token !== pathGeneration) return false;
                 if (event !== null) events.push(event);
             }
-            if (!page.value.more) break;
-            from = page.value.next;
+            pages.push(events);
+            next = page.value.next;
+            if (!previewed && next !== null && target.loading) {
+                const start = events.findIndex((event) => (event as {type?: unknown}).type === "runStarted");
+                if (start >= 0) {
+                    target.transcript.applyPath([events.slice(start), ...pages.slice(0, -1).reverse()].flat());
+                    previewed = true;
+                    bump();
+                }
+            }
+            if (next === null) break;
         }
-        if (current === target) target.transcript.applyPath(events);
+        target.transcript.applyPath(pages.reverse().flat());
+        const messages = target.transcript.messages();
+        if (target.firstVisible === null || !messages.some((message) => message.id === target.firstVisible)) target.firstVisible = messages.at(-40)?.id ?? messages[0]?.id ?? null;
         return true;
     }
+
+    let pathGeneration = 0;
 
     async function refresh(target: Current): Promise<void> {
         const epoch = modelEpoch;
@@ -819,7 +843,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
     /** 交回是否成功。失败时说明只写给还在看这个会话的人。 */
     async function rewriteHistory(messageId: string, action: "retry" | "edit" | "branch", resend?: string): Promise<boolean> {
         const target = current;
-        if (target === null || rewriting) return false;
+        if (target === null || target.loading || rewriting) return false;
         rewriting = true;
         const fail = (code: string): false => {
             if (current === target) {
@@ -1155,7 +1179,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         }
         // 作者按祖先算：祖先与路径一起取，路径上的话应用之前就到了（`authorOf` 读的是 `target.ancestors`）。
         const owners = deps.owners;
-        const target: Current = {id, transcript: createKernelTranscript({toolName: displayToolName, authorOf: (by) => authorOf(target, by), pinned: () => target.owner !== null && target.owner !== undefined, approvalTextOf: (approval) => approvalSource(approval, (ref) => deps.text.t(ref))}), release: null, chain: Promise.resolve(), failed: null, loading: true, branchPoints: [], tree: [], jobs: [], ancestors: [], owner: owners === undefined ? null : owners.known(id), headerUnreadable: false};
+        const target: Current = {id, transcript: createKernelTranscript({toolName: displayToolName, authorOf: (by) => authorOf(target, by), pinned: () => target.owner !== null && target.owner !== undefined, approvalTextOf: (approval) => approvalSource(approval, (ref) => deps.text.t(ref))}), release: null, chain: Promise.resolve(), failed: null, loading: true, firstVisible: null, historyLoading: false, branchPoints: [], tree: [], jobs: [], ancestors: [], owner: owners === undefined ? null : owners.known(id), headerUnreadable: false};
         current = target;
         sessionId.value = id;
         shownSeq.value = 0;
@@ -1393,6 +1417,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
     }
 
     async function submit(text: string, delivery: "prompt" | "steer" | "followup"): Promise<void> {
+        if (current?.loading) return;
         notice = null;
         setDraft("");
         bump();
@@ -1855,6 +1880,20 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
             return;
         }
         switch (action.type) {
+            case "history.loadPrevious":
+                if (target !== null && !target.loading && !target.historyLoading) {
+                    target.historyLoading = true;
+                    bump();
+                    // 先让视图记下补载前的阅读锚点，再插入旧消息；完成态也用于内容不足一屏时继续补载。
+                    await nextTick();
+                    if (current !== target) return;
+                    const messages = target.transcript.messages();
+                    const index = messages.findIndex((message) => message.id === target.firstVisible);
+                    target.firstVisible = messages[Math.max(0, index - 40)]?.id ?? null;
+                    target.historyLoading = false;
+                    bump();
+                }
+                return;
             case "composer.draftChanged":
                 draftText = action.text;
                 noteDraft(action.text);
@@ -2131,6 +2170,8 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         void revision.value;
         const now = nowValue.value;
         const target = current;
+        const messages = target?.transcript.messages() ?? [];
+        const firstVisible = target?.loading === true ? Math.max(0, messages.length - 40) : Math.max(0, messages.findIndex((message) => message.id === target?.firstVisible));
         const meta = target?.transcript.meta();
         const profile = deps.profiles().find((item) => item.key === meta?.profile);
         // bot 档：当前会话有归属（还没读到时也按这一档，最严）。
@@ -2188,7 +2229,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
                 ...(target.ancestors.length === 0 ? {} : {path: [...target.ancestors].reverse().map((item) => ({id: item.id, title: item.profile === null ? null : (item.owner === undefined ? null : deps.owners?.identity(item.owner)?.name) ?? item.title ?? "", ...(item.icon === undefined ? {} : {icon: item.icon})}))}),
             },
             availability,
-            interaction: {canSend: true, continuing, stopClearing: stopClearingOf(target ?? null), canSteer: true, canQueue: true, canAnswer: true, canStop: true, canChangeRuntime: target !== null, canChangeMode: true, canArchive: !owned, canRestore: !owned, canManageModels: true, canRegisterAttachments: true, triggers: [...HOST_TRIGGERS, ...(deps.triggers ?? [])], canInspectContext: target !== null, canOpenTree: !owned && target !== null, canMutateHistory: !owned && target !== null && meta?.archived !== true && meta?.readOnly === null, commands: owned ? OWNED_COMMANDS : HOST_COMMANDS, placement: owned ? "dock" : "wizard", canCreate: !owned},
+            interaction: {canSend: true, continuing, stopClearing: stopClearingOf(target ?? null), canSteer: true, canQueue: true, canAnswer: true, canStop: true, canChangeRuntime: target !== null, canChangeMode: true, canArchive: !owned, canRestore: !owned, canManageModels: true, canRegisterAttachments: true, triggers: [...HOST_TRIGGERS, ...(deps.triggers ?? [])], canInspectContext: target !== null, canOpenTree: !owned && target !== null, canMutateHistory: !owned && target !== null && !target.loading && meta?.archived !== true && meta?.readOnly === null, commands: owned ? OWNED_COMMANDS : HOST_COMMANDS, placement: owned ? "dock" : "wizard", canCreate: !owned},
             run: run === undefined ? {} : {
                 status: run.status,
                 phase: run.phase === null ? "" : deps.text.t(agentText(PHASE_KEYS[run.phase])),
@@ -2196,7 +2237,8 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
                 retry: run.retry as never,
                 ...(run.kind === null ? {} : {kind: run.kind}),
             },
-            messages: target?.transcript.messages() ?? [],
+            messages: firstVisible === 0 ? messages : messages.slice(firstVisible),
+            history: {hasMore: target !== null && (target.loading || firstVisible > 0), loading: target !== null && (target.loading || target.historyLoading), error: null},
             branches: target === null || target === undefined ? {} : branchesOf(target).views,
             editing,
             panels: {
