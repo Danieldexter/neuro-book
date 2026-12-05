@@ -87,6 +87,7 @@ const label = computed(() => {
     const row = props.row;
     if (row.kind === "root") return rootLabel(row.scheme, props.projectTitle);
     if (row.kind === "entry") return displayLabel(row, props.hideMarkdownExtension === true);
+    if (row.kind === "session-group") return text("tree.childSessions");
     if (row.kind === "empty") return text("tree.emptyRoot", {root: rootLabel(row.scheme, null)});
     return "";
 });
@@ -135,7 +136,7 @@ const marks = computed((): ReadonlyArray<{readonly icon: string; readonly text: 
 /** 根没有绑定项目时的说明仍是文字：它是分节标题的一部分，不是某个资源的状态。 */
 const rootNote = computed(() => (props.row.kind === "root" && props.row.status.kind === "unbound" ? text("tree.noProject") : null));
 
-const position = computed(() => (props.row.kind === "entry" ? {posinset: props.row.position, setsize: props.row.siblings} : props.row.kind === "root" ? {posinset: props.rootPosition?.index ?? 1, setsize: props.rootPosition?.count ?? 1} : null));
+const position = computed(() => (props.row.kind === "entry" || props.row.kind === "session-group" ? {posinset: props.row.position, setsize: props.row.siblings} : props.row.kind === "root" ? {posinset: props.rootPosition?.index ?? 1, setsize: props.rootPosition?.count ?? 1} : null));
 
 /** 悬停提示与可访问描述里的地址：根是方案的地址（`sessions://`），根名本身不显示它。 */
 const address = computed(() => (props.row.kind === "entry" || props.row.kind === "root" ? props.row.address : undefined));
@@ -218,6 +219,7 @@ const inputLabel = computed(() => {
         :data-explorer-group-start="row.kind === 'root' && row.groupStart ? '' : undefined"
         :data-explorer-readonly="(row.kind === 'root' && row.readOnly) || (row.kind === 'entry' && row.dim) ? '' : undefined"
         :data-explorer-current="row.kind === 'entry' && row.current ? '' : undefined"
+        :data-explorer-session-group="row.kind === 'session-group' ? '' : undefined"
         :data-explorer-cut="row.kind === 'entry' && row.cut ? '' : undefined"
         :data-explorer-problem="problem?.kind"
         :style="{height: `${height}px`, paddingLeft: indent}"
@@ -226,7 +228,7 @@ const inputLabel = computed(() => {
         :aria-level="row.depth + 1"
         :aria-setsize="position?.setsize"
         :aria-posinset="position?.posinset"
-        :aria-selected="selected"
+        :aria-selected="row.kind === 'session-group' ? undefined : selected"
         :aria-expanded="expandable ? expanded : undefined"
         :aria-busy="problem?.kind === 'loading' ? 'true' : undefined"
         :aria-description="description"

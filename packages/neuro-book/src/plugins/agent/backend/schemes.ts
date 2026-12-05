@@ -78,7 +78,7 @@ const STATE_TEXT = {running: "运行中", waiting: "等用户", idle: "空闲"} 
 
 /**
  * `sessions://` 根的条目顺序（resources.md 输出 13）：读它的会话的父会话、子会话、兄弟会话在前，各带状态，子会话另带派它的调用 id；
- * 之后按最近使用。合计至多 `SESSIONS_LISTED` 个、不重复。
+ * 之后按最近使用。浏览器不带读者会话，按近期分支在同一预算内保留完整祖先链。合计至多 `SESSIONS_LISTED` 个、不重复。
  */
 function sessionEntries(sessions: readonly SessionIndexEntry[], reader: string | null, relations: SessionRelations, activity: AgentSchemesOptions["activity"]): VirtualEntry[] {
     const byId = new Map(sessions.map((session) => [session.id, session]));
@@ -104,11 +104,37 @@ function sessionEntries(sessions: readonly SessionIndexEntry[], reader: string |
             meta: {
                 profile: session.profile,
                 updated: new Date(session.lastActivityAt).toISOString(),
+                ...(session.caller?.kind === "session" ? {parent: session.caller.id} : {}),
                 ...(relation === undefined ? {} : {relation, state: STATE_TEXT[states.get(session.id) ?? "idle"]}),
                 ...(call === undefined ? {} : {callId: call.callId}),
             },
         });
     };
+    if (reader === null) {
+        for (const session of recent) {
+            if (entries.length >= SESSIONS_LISTED) break;
+            const branch: SessionIndexEntry[] = [];
+            const seen = new Set<string>();
+            let cursor: SessionIndexEntry | undefined = session;
+            let complete = true;
+            while (cursor !== undefined && !listed.has(cursor.id)) {
+                if (cursor.archived || cursor.background || seen.has(cursor.id)) {
+                    complete = false;
+                    break;
+                }
+                seen.add(cursor.id);
+                branch.push(cursor);
+                const parent = cursor.caller?.kind === "session" ? cursor.caller.id : null;
+                if (parent === null) break;
+                cursor = byId.get(parent);
+                if (cursor === undefined) complete = false;
+            }
+            // 子会话的资源只能沿主会话找到；不把缺父或塞不下完整祖先链的分支放进浏览器窗口。
+            if (!complete || branch.length + entries.length > SESSIONS_LISTED) continue;
+            for (const ancestor of branch.reverse()) add(ancestor);
+        }
+        return entries;
+    }
     // 列表里没有的（归档的、后台的、索引读不了的）不补：根只列能用的会话。
     for (const item of related) {
         const session = byId.get(item.id);

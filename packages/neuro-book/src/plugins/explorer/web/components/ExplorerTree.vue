@@ -101,12 +101,13 @@ const nameOfRow = (id: string): string => {
     const row = rowOf(id);
     if (row?.kind === "entry") return displayLabel(row, props.hideMarkdownExtension === true);
     if (row?.kind === "root") return rootLabel(row.scheme, props.projectTitle);
+    if (row?.kind === "session-group") return text("tree.childSessions");
     return id;
 };
 /** 行 id 的父目录：资源行带着；源都是资源行。 */
 const parentOf = (id: string): string | null => {
     const row = rowOf(id);
-    return row?.kind === "entry" ? row.parent : null;
+    return row?.parent ?? parentAddress(id);
 };
 
 /** 拖影与播报：被拖的名字（多项写“N 项”）与动作（移入哪里、放到谁的前后、在这一组打开）；没有落点时动作为空。 */
@@ -200,7 +201,7 @@ defineExpose({focus: () => tree.value?.focus()});
         :indent-guides="indentGuides ?? 'hover'"
         :guide-from="1"
         :motion="motion ?? null"
-        :parent-of="parentAddress"
+        :parent-of="parentOf"
         @row-press="(id, modifiers, part) => emit('row-press', id, modifiers, part)"
         @row-activate="(id) => emit('row-activate', id)"
         @row-context="(id, x, y) => emit('row-context', id, x, y)"
@@ -229,7 +230,7 @@ defineExpose({focus: () => tree.value?.focus()});
                 @press="slot.press"
                 @activate="slot.activate"
                 @context="slot.context"
-                @retry="slot.row.kind !== 'edit' && emit('retry', slot.row.id)"
+                @retry="(slot.row.kind === 'root' || slot.row.kind === 'entry') && emit('retry', slot.row.id)"
             />
         </template>
     </VirtualTree>

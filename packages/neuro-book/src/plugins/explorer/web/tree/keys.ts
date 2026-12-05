@@ -29,13 +29,14 @@ const NAV: NavOptions<Row> = {
 export function treeKey(rows: ReadonlyArray<Row>, selection: Selection, key: TreeKey, page: number): KeyEffect {
     const nav = navigate(rows, selection, key, page, NAV);
     if (nav !== null) return nav;
+    const focused = selection.focus === null ? null : rows.find((row) => row.id === selection.focus) ?? null;
+    if (focused?.kind === "session-group") return key.key === "Enter" && !key.alt && !key.toggle && !key.shift ? {kind: focused.expanded ? "collapse" : "expand", id: focused.id} : NONE;
     if (key.alt) {
         if (key.shift || key.toggle) return NONE;
         if (key.key === "ArrowUp") return {kind: "command", id: MOVE_UP_COMMAND};
         if (key.key === "ArrowDown") return {kind: "command", id: MOVE_DOWN_COMMAND};
         return NONE;
     }
-    const focused = selection.focus === null ? null : rows.find((row) => row.id === selection.focus) ?? null;
     switch (key.key) {
         case "Enter": {
             // Ctrl/Meta+Enter：在侧边打开选中项（命令作用于选择）。

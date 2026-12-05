@@ -96,7 +96,7 @@ function moveInto(sources: ReadonlyArray<string>, target: RootRow | EntryRow): D
 export function resolveDrop(sources: ReadonlyArray<string>, rows: ReadonlyArray<Row>, over: {readonly id: string; readonly offset: number; readonly x: number}, order: (parent: string) => ReadonlyArray<string> | null): DropAction {
     const index = rows.findIndex((row) => row.id === over.id);
     const row = rows[index];
-    if (row === undefined || sources.length === 0 || row.kind === "edit" || row.kind === "empty") return NONE;
+    if (row === undefined || sources.length === 0 || row.kind === "edit" || row.kind === "empty" || row.kind === "session-group") return NONE;
     if (row.kind === "root") return moveInto(sources, row);
     if (row.type === "missing") return NONE;
     if (row.type === "directory" && middle(over.offset)) return moveInto(sources, row);

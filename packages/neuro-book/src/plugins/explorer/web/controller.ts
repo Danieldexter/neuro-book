@@ -23,6 +23,7 @@ import {candidateName, planNames} from "./actions/paste-plan";
 import type {CollisionChoice, PlanSource} from "./actions/paste-plan";
 import {shiftNames} from "./actions/reorder-plan";
 import {childAddress, isWithin, nameOf, parentAddress, pathOf, rootAddress, schemeOf, transferUnitOf} from "./tree/address";
+import {sessionGroupMount, sessionTree} from "./tree/session-tree";
 import {treeKey} from "./tree/keys";
 import {createTreeModel} from "./tree/model";
 import type {RootState, TreeModel} from "./tree/model";
@@ -308,9 +309,9 @@ export function createExplorerController(options: ExplorerControllerOptions): Ex
     /** 祖先都展开、但有祖先还没有列出结果：这个地址还看不到，不等于不在了。 */
     const pending = (id: string): boolean => {
         let unlisted = false;
-        for (let ancestor = parentAddress(id); ancestor !== null; ancestor = parentAddress(ancestor)) {
+        for (let ancestor = model.parent(id); ancestor !== null; ancestor = model.parent(ancestor)) {
             if (!model.expanded.value.has(ancestor)) return false;
-            if (model.slots.value.get(ancestor)?.listing == null) unlisted = true;
+            if (sessionGroupMount(ancestor) === null && model.slots.value.get(ancestor)?.listing == null) unlisted = true;
         }
         return unlisted;
     };
@@ -328,12 +329,13 @@ export function createExplorerController(options: ExplorerControllerOptions): Ex
         queueMicrotask(() => {
             scheduled = false;
             if (disposed) return;
+            if (pendingFocus !== null) expandAncestors(pendingFocus);
             const next = rows.value;
             if (pendingFocus !== null && next.some((row) => row.id === pendingFocus)) {
                 selection.value = {selected: [pendingFocus], focus: pendingFocus, anchor: pendingFocus};
                 pendingFocus = null;
             }
-            selection.value = prune(selection.value, next, pruned, parentAddress, pending);
+            selection.value = prune(selection.value, next, pruned, model.parent, pending);
             pruned = next;
             // 拖动的源或落点行不在了：取消，不写。
             const current = drag.value;
@@ -373,7 +375,7 @@ export function createExplorerController(options: ExplorerControllerOptions): Ex
     /** 当前根：焦点行的方案；没有焦点时取第一个可用的根。 */
     const currentRoot = computed((): string | null => {
         const focus = selection.value.focus;
-        if (focus !== null) return rootAddress(schemeOf(focus));
+        if (focus !== null) return rootAddress(schemeOf(sessionGroupMount(focus) ?? focus));
         return model.roots.value.find((root) => root.status.kind === "live")?.address ?? null;
     });
     /** 新建与粘贴的目标：选中的目录（含根）；选中文件的父目录；没有选择时当前根。多个选中项时不猜。 */
@@ -785,11 +787,14 @@ export function createExplorerController(options: ExplorerControllerOptions): Ex
             mountPending = null;
             return;
         }
-        const listing = model.slots.value.get(target.root)?.listing;
+        const slot = model.slots.value.get(target.root);
+        const listing = slot?.listing;
         if (listing == null) return;
         mountPending = null;
         if (!listing.entries.some((entry) => entry.name === target.session)) return;
         const mount = childAddress(target.root, target.session);
+        if (target.root === "sessions://" && !sessionTree(slot?.virtual?.entries ?? []).parents.has(mount)) return;
+        expandAncestors(mount);
         model.expand(mount);
         scrollPending = childAddress(mount, target.focus);
         scroll();
@@ -829,6 +834,11 @@ export function createExplorerController(options: ExplorerControllerOptions): Ex
         for (const stop of stopFollowWatches) stop();
     };
 
+    /** 根的列表可能晚到；揭示目标出现前，每次投影更新都补上新得知的会话祖先。 */
+    function expandAncestors(address: string): void {
+        for (let ancestor = model.parent(address); ancestor !== null; ancestor = model.parent(ancestor)) model.expand(ancestor);
+    }
+
     return {
         model,
         rows,
@@ -847,7 +857,7 @@ export function createExplorerController(options: ExplorerControllerOptions): Ex
         focusRequest,
         reveal: (address) => {
             if (disposed) return;
-            for (let ancestor = parentAddress(address); ancestor !== null; ancestor = parentAddress(ancestor)) model.expand(ancestor);
+            expandAncestors(address);
             if (rows.value.some((row) => row.id === address)) {
                 selection.value = {selected: [address], focus: address, anchor: address};
                 pendingFocus = null;
@@ -864,6 +874,11 @@ export function createExplorerController(options: ExplorerControllerOptions): Ex
             }
             // 用户自己选了：之前新建、改名留下的“出现时选中它”不再生效。
             pendingFocus = null;
+            if (row.kind === "session-group") {
+                selection.value = {selected: [], focus: id, anchor: null};
+                if (!modifiers.toggle && !modifiers.range) toggle(row);
+                return;
+            }
             selection.value = click(selection.value, rows.value, id, modifiers);
             // 修饰选择不打开、不展开。
             if (modifiers.toggle || modifiers.range) return;
@@ -914,7 +929,7 @@ export function createExplorerController(options: ExplorerControllerOptions): Ex
         },
         contextSelect: (id) => {
             pendingFocus = null;
-            selection.value = contextSelect(selection.value, id);
+            selection.value = find(id)?.kind === "session-group" ? {selected: [], focus: id, anchor: null} : contextSelect(selection.value, id);
         },
         key: (key, page) => {
             const effect = treeKey(rows.value, selection.value, key, page);

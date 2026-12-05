@@ -10,10 +10,12 @@
 
 import type {TreeRow} from "@notnotype/nb-tree";
 
-import type {DirectoryEntry, FolderKind, Listing} from "nbook/plugins/files/shared/contracts";
+import type {DirectoryEntry, FolderKind, Listing, VirtualEntry} from "nbook/plugins/files/shared/contracts";
 
-import {childAddress, pathOf} from "./address";
+import {childAddress, depthOf, pathOf} from "./address";
 import type {DirectorySlot, RootGroup, RootState, RootStatus} from "./model";
+import {sessionGroupId, sessionTree} from "./session-tree";
+import type {SessionTree} from "./session-tree";
 
 /** 目录行上的状态：正在列出、读取失败（`code` 是失败码）、清单不合法或读不出（`code` 是清单状态）。 */
 export type Problem =
@@ -129,7 +131,20 @@ export interface EmptyRow extends TreeRow {
     readonly scheme: string;
 }
 
-export type Row = RootRow | EntryRow | EditRow | EmptyRow;
+/** 仅组织子会话的导航行；没有资源地址，不能选择或执行文件操作。 */
+export interface SessionGroupRow extends TreeRow {
+    readonly kind: "session-group";
+    readonly id: string;
+    readonly depth: number;
+    readonly parent: string;
+    readonly expandable: true;
+    readonly expanded: boolean;
+    readonly selectable: false;
+    readonly position: number;
+    readonly siblings: number;
+}
+
+export type Row = RootRow | EntryRow | EditRow | EmptyRow | SessionGroupRow;
 
 /** 正在新建的项：目标目录、类型与插入位置。 */
 export interface Creating {
@@ -171,7 +186,7 @@ export function projectRows(input: ProjectionInput): Row[] {
         const groupStart = index > 0 && input.roots[index - 1]?.group !== root.group;
         const accepts = root.kind === "local" && !root.readOnly && root.status.kind === "live";
         const virtual = input.slots.get(root.address)?.virtual;
-        const empty = expanded && root.kind === "mounted" && virtual != null && virtual.entries.length === 0;
+        const empty = expanded && root.kind === "mounted" && virtual != null && (root.scheme === "sessions" ? sessionTree(virtual.entries).roots.length === 0 : virtual.entries.length === 0);
         rows.push({kind: "root", id: root.address, depth: 0, parent: null, expandable: root.status.kind !== "unbound", scheme: root.scheme, address: root.address, root: root.kind, group: root.group, groupStart, readOnly: root.readOnly, accepts, expanded, empty, status: root.status, problem: expanded ? problemOf(input, root.address) : null});
         if (!expanded) return;
         directory(input, root.address, 1, rows, root);
@@ -206,18 +221,46 @@ function suffixOf(entry: DirectoryEntry): string | null {
     return entry.name.endsWith(suffix) && entry.name.length > suffix.length ? suffix : null;
 }
 
-function directory(input: ProjectionInput, address: string, depth: number, rows: Row[], root: RootState): void {
+interface DirectoryProjection {
+    readonly tree?: SessionTree;
+    readonly mounts?: readonly VirtualEntry[];
+    readonly parent?: string;
+}
+
+function directory(input: ProjectionInput, address: string, depth: number, rows: Row[], root: RootState, projection: DirectoryProjection = {}): void {
     const slot = input.slots.get(address);
+    const tree = projection.tree ?? (root.scheme === "sessions" ? sessionTree(input.slots.get(root.address)?.virtual?.entries ?? []) : undefined);
+    const children = tree !== undefined && depthOf(address) === 1 ? tree.children.get(pathOf(address)) ?? [] : [];
+    const offset = children.length > 0 ? 1 : 0;
+    if (children.length > 0 && tree !== undefined) {
+        const id = sessionGroupId(address);
+        const expanded = input.expanded.has(id);
+        const siblings = 1 + (slot?.listing?.entries.length ?? 0);
+        rows.push({kind: "session-group", id, parent: address, depth, expandable: true, expanded, selectable: false, position: 1, siblings});
+        if (expanded) directory(input, root.address, depth + 1, rows, root, {tree, mounts: children, parent: id});
+    }
     if (slot === undefined || slot.listing === null) return;
     const {listing} = slot;
     const mounted = root.kind === "mounted";
     /** 虚拟根的条目：挂载点的标题。 */
     const titles = new Map((slot.virtual?.entries ?? []).map((entry) => [entry.name, entry.title ?? null]));
     const content = contentLayer(listing);
-    const filtered = listing.entries.filter((entry) => (entry.role !== "body" || !content) && (entry.role !== "manifest" || input.showManifests));
+    const mounts = projection.mounts ?? (tree !== undefined && address === root.address ? tree.roots : undefined);
+    const filtered: readonly DirectoryEntry[] = mounts === undefined
+        ? listing.entries.filter((entry) => (entry.role !== "body" || !content) && (entry.role !== "manifest" || input.showManifests))
+        : mounts.map((entry) => ({name: entry.name, kind: "directory"}));
     // 挂载点那一层：当前对话的挂载点名字。会话按会话 id 排第一（排序只在浏览器端做），Profile 只标出不挪位置。
-    const currentName = !mounted || depth !== 1 ? null : root.mounts === "session" ? (input.current?.session ?? null) : root.mounts === "profile" ? (input.current?.profile ?? null) : null;
-    const shown = currentName !== null && root.mounts === "session" ? [...filtered.filter((entry) => entry.name === currentName), ...filtered.filter((entry) => entry.name !== currentName)] : filtered;
+    const currentName = !mounted || depthOf(address) !== 0 ? null : root.mounts === "session" ? (input.current?.session ?? null) : root.mounts === "profile" ? (input.current?.profile ?? null) : null;
+    const currentBranch = new Set<string>();
+    if (currentName !== null) {
+        let ancestor: string | undefined = childAddress(root.address, currentName);
+        while (ancestor !== undefined) {
+            currentBranch.add(ancestor);
+            ancestor = tree?.parents.get(ancestor);
+        }
+    }
+    const first = (entry: DirectoryEntry): boolean => currentBranch.has(childAddress(address, entry.name));
+    const shown = currentName !== null && root.mounts === "session" ? [...filtered.filter(first), ...filtered.filter((entry) => !first(entry))] : filtered;
     const creating = input.creating?.parent === address ? input.creating : null;
     const editRow: EditRow | null = creating === null ? null : {kind: "edit", id: creatingId(address), depth, parent: address, expandable: false, expanded: false, focusable: false, entry: creating.entry};
     const insertAt = editRow === null ? -1 : Math.max(0, creating?.before === null ? 0 : shown.findIndex((entry) => entry.name === creating?.before));
@@ -233,9 +276,10 @@ function directory(input: ProjectionInput, address: string, depth: number, rows:
         const body = node && entry.body === true;
         const titled = content && entry.title !== undefined;
         const suffix = titled ? null : suffixOf(entry);
-        const mount = mounted && depth === 1;
-        const focus = mounted && depth === 2 && root.focus !== null && entry.name === root.focus;
-        const dim = mounted && depth === 2 && root.focus !== null && !focus;
+        const physicalDepth = depthOf(child);
+        const mount = mounted && physicalDepth === 1;
+        const focus = mounted && physicalDepth === 2 && root.focus !== null && entry.name === root.focus;
+        const dim = mounted && physicalDepth === 2 && root.focus !== null && !focus;
         const title = mount ? (titles.get(entry.name) ?? null) : null;
         const label = title ?? (titled ? (entry.title as string) : suffix === null ? entry.name : entry.name.slice(0, -suffix.length));
         rows.push({
@@ -243,7 +287,7 @@ function directory(input: ProjectionInput, address: string, depth: number, rows:
             id: child,
             depth,
             address: child,
-            parent: address,
+            parent: projection.parent ?? address,
             name: entry.name,
             label,
             // 挂载点的名字是会话 id 这类不给人看的标识，有标题时不作副标题（悬停时看完整地址）。
@@ -260,8 +304,8 @@ function directory(input: ProjectionInput, address: string, depth: number, rows:
             expandable,
             expanded,
             opens: entry.kind === "file" ? child : body ? childAddress(child, "index.md") : null,
-            position: index + 1,
-            siblings: shown.length,
+            position: index + 1 + offset,
+            siblings: shown.length + offset,
             cut: input.cut?.has(child) === true,
             mount,
             focus,
@@ -273,7 +317,7 @@ function directory(input: ProjectionInput, address: string, depth: number, rows:
             current: mount && currentName !== null && entry.name === currentName,
             problem: expanded ? problemOf(input, child) : null,
         });
-        if (expanded) directory(input, child, depth + 1, rows, root);
+        if (expanded) directory(input, child, depth + 1, rows, root, tree === undefined ? {} : {tree});
     });
 }
 

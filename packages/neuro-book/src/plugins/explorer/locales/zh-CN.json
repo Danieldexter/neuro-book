@@ -199,6 +199,7 @@
         "delete": "删除"
     },
     "tree": {
+        "childSessions": "子会话",
         "label": "文件",
         "projectRoot": "项目",
         "userRoot": "用户资产",

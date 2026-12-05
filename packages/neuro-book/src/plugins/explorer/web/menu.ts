@@ -44,6 +44,7 @@ export type MenuEntry =
     | {readonly kind: "separator"};
 
 export function menuEntries(row: Row, available: Availability, text: TextResolver): MenuEntry[] {
+    if (row.kind === "session-group") return [];
     const item = (command: string, label: ExplorerTextKey, enabled: boolean, extra: {danger?: boolean; shortcut?: string} = {}): MenuEntry => ({kind: "item", key: command, label: text.t(explorerText(label)), disabled: !enabled, reason: null, checked: null, danger: extra.danger ?? false, shortcut: extra.shortcut ?? null});
     const separator: MenuEntry = {kind: "separator"};
     const create = [item(MENU_COMMANDS.newFile, "menu.newFile", available.create), item(MENU_COMMANDS.newFolder, "menu.newFolder", available.create)];

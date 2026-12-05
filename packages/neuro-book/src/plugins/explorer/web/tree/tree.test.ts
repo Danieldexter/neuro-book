@@ -7,7 +7,7 @@ import {click, prune} from "@notnotype/nb-tree";
 import type {Selection, TreeKey} from "@notnotype/nb-tree";
 import {describe, expect, it} from "bun:test";
 
-import type {DirectoryEntry, Listing} from "nbook/plugins/files/shared/contracts";
+import type {DirectoryEntry, Listing, VirtualEntry} from "nbook/plugins/files/shared/contracts";
 
 import {parentAddress} from "./address";
 import {invalidation} from "./invalidate";
@@ -16,6 +16,7 @@ import type {DirectorySlot, RootState} from "./model";
 import {displayLabel, projectRows} from "./rows";
 import type {EntryRow, Row} from "./rows";
 import {followPaths} from "./follow-paths";
+import {sessionGroupId} from "./session-tree";
 
 const ROOTS: RootState[] = [
     {scheme: "project", address: "project://", kind: "local", group: "work", readOnly: false, focus: null, mounts: null, status: {kind: "live"}},
@@ -64,6 +65,61 @@ const entry = (all: ReadonlyArray<Row>, id: string): EntryRow => {
 };
 
 const ids = (all: ReadonlyArray<Row>): string[] => all.map((row) => row.id);
+
+describe("会话资源的显示层级", () => {
+    const root: RootState = {scheme: "sessions", address: "sessions://", kind: "mounted", group: "agent", readOnly: false, focus: "home", mounts: "session", status: {kind: "live"}};
+    const mounts: VirtualEntry[] = [
+        {name: "other", title: "另一主会话"},
+        {name: "grand", title: "孙会话", meta: {parent: "child"}},
+        {name: "orphan", meta: {parent: "archived-or-outside-window"}},
+        {name: "cycle", meta: {parent: "cycle"}},
+        {name: "child", title: "子代理", meta: {parent: "main"}},
+        {name: "main", title: "主会话"},
+    ];
+    const slot: DirectorySlot = {...loaded(plain(mounts.map((item) => dir(item.name)))), virtual: {kind: "virtual", description: "", entries: mounts.map((item) => ({...item, address: `sessions://${item.name}`}))}};
+    const slots = new Map<string, DirectorySlot>([[root.address, slot]]);
+    for (const name of ["main", "child", "grand"]) {
+        slots.set(`sessions://${name}`, loaded(plain([dir("home"), file("session.jsonl")])));
+        slots.set(`sessions://${name}/home`, loaded(plain([file("plan.md")])));
+    }
+    const mainGroup = sessionGroupId("sessions://main");
+    const childGroup = sessionGroupId("sessions://child");
+    const expanded = new Set([root.address, mainGroup, childGroup, ...["main", "child", "grand"].flatMap((name) => [`sessions://${name}`, `sessions://${name}/home`])]);
+    const project = (open = expanded) => projectRows({roots: [root], slots, expanded: open, showManifests: false, current: {session: "grand", profile: null}});
+
+    it("仅主会话在根下，多级子会话在分组内；当前分支排前，真实地址与文件权限保持不变", () => {
+        const all = project();
+        expect(all.filter((row) => row.parent === root.address).map((row) => row.id)).toEqual(["sessions://main", "sessions://other"]);
+        expect(ids(all).slice(1, 8)).toEqual(["sessions://main", mainGroup, "sessions://child", childGroup, "sessions://grand", "sessions://grand/home", "sessions://grand/home/plan.md"]);
+        expect(entry(all, "sessions://child")).toMatchObject({parent: mainGroup, depth: 3, mount: true, label: "子代理", movable: false, accepts: false});
+        expect(entry(all, "sessions://grand")).toMatchObject({parent: childGroup, depth: 5, current: true});
+        expect(entry(all, "sessions://grand/home")).toMatchObject({focus: true, accepts: true, movable: false, position: 1, siblings: 2});
+        expect(entry(all, "sessions://child/home")).toMatchObject({position: 2, siblings: 3});
+        expect(entry(all, "sessions://grand/session.jsonl")).toMatchObject({dim: true, readOnly: true, movable: false, opens: "sessions://grand/session.jsonl"});
+        expect(entry(all, "sessions://grand/home/plan.md")).toMatchObject({movable: true, readOnly: false, opens: "sessions://grand/home/plan.md"});
+        expect(all.filter((row) => row.kind === "session-group").map((row) => row.id)).toEqual([mainGroup, childGroup]);
+        expect(ids(all)).not.toContain("sessions://orphan");
+        expect(ids(all)).not.toContain("sessions://cycle");
+        const collapsed = project(new Set([...expanded].filter((id) => id !== mainGroup)));
+        expect(ids(collapsed)).not.toContain("sessions://child");
+        expect(ids(collapsed)).toContain("sessions://main/home");
+    });
+
+    it("分组支持左右和 Enter 导航，不能执行文件快捷键或被全选；打开仍指向真实文件", () => {
+        const all = project();
+        const key = (key: string, toggle = false): TreeKey => ({key, toggle, shift: false, alt: false});
+        const group: Selection = {focus: childGroup, selected: [], anchor: null};
+        expect(treeKey(all, group, key("Enter"), 10)).toEqual({kind: "collapse", id: childGroup});
+        expect(treeKey(all, group, key("Delete"), 10)).toEqual({kind: "none"});
+        expect(treeKey(all, group, key("c", true), 10)).toEqual({kind: "none"});
+        const left = treeKey(all, {focus: "sessions://other", selected: [], anchor: null}, key("ArrowLeft"), 10);
+        expect(left).toMatchObject({kind: "select", selection: {focus: root.address}});
+        const selectAll = treeKey(all, group, key("a", true), 10);
+        expect(selectAll.kind === "select" && selectAll.selection.selected).not.toContain(mainGroup);
+        expect(selectAll.kind === "select" && selectAll.selection.selected).not.toContain(childGroup);
+        expect(treeKey(all, {focus: "sessions://grand/home/plan.md", selected: [], anchor: null}, key("Enter"), 10)).toEqual({kind: "open", address: "sessions://grand/home/plan.md"});
+    });
+});
 
 describe("Spec workbench.files-explorer 文件夹类型呈现：投影", () => {
     it("普通目录：真实名字，index.md 成行，目录只展开不打开；用户资产根默认折叠", () => {

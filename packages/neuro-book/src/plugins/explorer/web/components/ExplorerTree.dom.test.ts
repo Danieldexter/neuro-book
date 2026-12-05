@@ -14,6 +14,7 @@ import {provideText, testTextPort} from "nbook/shared/testing/text-port";
 import type {KeyOutcome} from "../controller";
 import type {DirectorySlot, RootState} from "../tree/model";
 import {projectRows} from "../tree/rows";
+import {sessionGroupId} from "../tree/session-tree";
 import {explorerCatalogs} from "../text";
 import ExplorerTree from "./ExplorerTree.vue";
 
@@ -45,6 +46,25 @@ function tree(props: Partial<{rows: ReturnType<typeof rowsOf>; selected: string[
 }
 
 describe("ExplorerTree", () => {
+    it("子会话分组可聚焦折叠，没有文件地址或选择状态；子会话仍呈现真实地址", async () => {
+        const root: RootState = {scheme: "sessions", address: "sessions://", kind: "mounted", group: "agent", readOnly: false, focus: "home", mounts: "session", status: {kind: "live"}};
+        const entries = [{name: "main", address: "sessions://main"}, {name: "child", address: "sessions://child", meta: {parent: "main"}}];
+        const slots = new Map<string, DirectorySlot>([[root.address, {...loaded({folder: "plain", contentRoot: null, entries: entries.map((entry) => ({name: entry.name, kind: "directory"}))}), virtual: {kind: "virtual", description: "", entries}}]]);
+        const group = sessionGroupId("sessions://main");
+        const rows = projectRows({roots: [root], slots, expanded: new Set([root.address, "sessions://main", group]), showManifests: false});
+        const wrapper = tree({rows, focus: group});
+        const grouping = wrapper.get("[data-explorer-session-group]");
+        expect(grouping.get("[data-explorer-label]").text()).toBe("子会话");
+        expect(grouping.attributes()).toMatchObject({role: "treeitem", "aria-expanded": "true", "aria-level": "3", "aria-posinset": "1"});
+        expect(grouping.attributes("aria-selected")).toBeUndefined();
+        expect(grouping.attributes("title")).toBeUndefined();
+        const child = wrapper.get('[data-explorer-row="sessions://child"]');
+        expect(child.attributes()).toMatchObject({title: "sessions://child", "aria-level": "4"});
+        await grouping.trigger("click");
+        expect(wrapper.emitted("row-press")?.at(-1)?.[0]).toBe(group);
+        wrapper.unmount();
+    });
+
     it("挂载方案的根：组与组首、只读的锁、中文根名、挂载点的标题、调淡的条目、空根的淡字与它在根行描述里的同一句，根的位置按全部根计", () => {
         const roots: RootState[] = [
             ...ROOTS,

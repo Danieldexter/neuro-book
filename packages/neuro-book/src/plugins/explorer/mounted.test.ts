@@ -19,6 +19,7 @@ import {entry, explorerWorlds, row, until} from "./testing/world";
 import type {ExplorerWorld, WorldOptions} from "./testing/world";
 import {resolveDrop} from "./web/actions/drop";
 import {MENU_COMMANDS, menuEntries} from "./web/menu";
+import {sessionGroupId} from "./web/tree/session-tree";
 
 let tmp = "";
 let cases = 0;
@@ -70,7 +71,70 @@ const privileged = process.getuid?.() === 0;
 
 const idleClosed = (at: ExplorerWorld, mount: string): number => at.scene.world.diagnostics("hub").query({}).records.filter((record) => record.event === "files.mount.idle-closed" && (record.data as {mount?: string}).mount === mount).length;
 
+async function sessionWorld(options: Pick<WorldOptions, "current" | "follow"> = {}): Promise<ExplorerWorld> {
+    cases += 1;
+    const sessions = join(tmp, `sessions-${String(cases)}`);
+    for (const name of ["main", "child", "grand"]) {
+        await mkdir(join(sessions, name, "home"), {recursive: true});
+        await writeFile(join(sessions, name, "home", "plan.md"), name);
+        await writeFile(join(sessions, name, "session.jsonl"), "{}\n");
+    }
+    return worlds.world({"a.md": "正文"}, ["project://"], ["project://a.md"], {}, {...options, serverPlugins: [
+        mountedSchemePlugin("nbook.test-sessions", "sessions", sessions, {
+            root: () => ({description: "会话树", entries: [
+                {name: "grand", meta: {parent: "child"}},
+                {name: "orphan", meta: {parent: "outside-window"}},
+                {name: "child", meta: {parent: "main"}},
+                {name: "main", title: "主会话"},
+            ]}),
+            mount: () => ({create: false, ensure: ["home"], watch: "home"}),
+            presentation: {group: "agent", order: 1, focus: "home", mounts: "session"},
+        }),
+    ]});
+}
+
 describe("资源管理器里的挂载方案", () => {
+    it("多级当前子会话：先展开祖先与分组再跟随，分组可收起且不作为文件列出；父缺失的子会话不提升", async () => {
+        const current = shallowRef<{session: string | null; profile: string | null}>({session: "grand", profile: null});
+        const at = await sessionWorld({current: () => current.value, follow: () => true});
+        const {controller} = at;
+        const mainGroup = sessionGroupId("sessions://main");
+        const childGroup = sessionGroupId("sessions://child");
+        await until(at, "跟随到孙会话", () => controller.scrollRequest.value?.id === "sessions://grand/home");
+        await until(at, "孙会话文件已列出", () => row(controller, "sessions://grand/home/plan.md") !== undefined);
+        expect([...controller.model.expanded.value]).toEqual(expect.arrayContaining(["sessions://main", mainGroup, "sessions://child", childGroup, "sessions://grand"]));
+        expect(entry(controller, "sessions://grand")).toMatchObject({current: true, parent: childGroup, depth: 5});
+        expect(entry(controller, "sessions://grand/home")).toMatchObject({focus: true, movable: false, accepts: true});
+        expect(entry(controller, "sessions://grand/session.jsonl")).toMatchObject({readOnly: true, movable: false});
+        expect(controller.selection.value.selected).toEqual([]);
+        expect(controller.model.slots.value.has(mainGroup)).toBe(false);
+        expect(controller.model.slots.value.has(childGroup)).toBe(false);
+        expect(row(controller, "sessions://orphan")).toBeUndefined();
+
+        controller.click(childGroup, {toggle: false, range: false}, "row");
+        expect(row(controller, "sessions://grand")).toBeUndefined();
+        expect(row(controller, "sessions://child/home")).toBeDefined();
+        expect(controller.selection.value).toEqual({focus: childGroup, selected: [], anchor: null});
+        expect(menuEntries(row(controller, childGroup)!, controller.available.value, TEXT)).toEqual([]);
+        expect(controller.startDrag(childGroup)).toBe(false);
+        controller.key({key: "Enter", alt: false, shift: false, toggle: false}, 10);
+        await until(at, "键盘重新展开孙会话", () => row(controller, "sessions://grand/home/plan.md") !== undefined);
+
+        const scroll = controller.scrollRequest.value;
+        current.value = {session: "orphan", profile: null};
+        expect(controller.model.expanded.value.has("sessions://orphan")).toBe(false);
+        expect(controller.scrollRequest.value).toBe(scroll);
+    });
+
+    it("揭示深层子会话文件：根与方案表尚未到达时也会补齐全部显示祖先，选择真实地址", async () => {
+        const at = await sessionWorld();
+        const controller = worlds.controller(at.scene.window, ["project://"]);
+        controller.reveal("sessions://grand/home/plan.md");
+        await until(at, "揭示孙会话的文件", () => controller.selection.value.selected[0] === "sessions://grand/home/plan.md");
+        expect(entry(controller, "sessions://grand").parent).toBe(sessionGroupId("sessions://child"));
+        expect([...controller.model.expanded.value]).toEqual(expect.arrayContaining([sessionGroupId("sessions://main"), sessionGroupId("sessions://child"), "sessions://main", "sessions://child"]));
+    });
+
     it("根按方案表排在本地根之后、分三组；虚拟根列出挂载点并显示标题；展开挂载点连带展开重点子目录，外面的条目调淡、只读", async () => {
         const {at} = await mountedWorld();
         const {controller} = at;

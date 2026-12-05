@@ -38,6 +38,7 @@ import {settingsWorld} from "nbook/plugins/settings/testing/world";
 import {buildAgentDocs} from "../../../scripts/agent-docs";
 import {sessionFiles} from "./backend/resources";
 import {agentSchemes} from "./backend/schemes";
+import type {AgentSchemesOptions} from "./backend/schemes";
 import {SessionRelations} from "./backend/subagents/relations";
 import {agentProfile, agentTool} from "./shared/points";
 import type {AgentToolImplementation} from "./shared/points";
@@ -152,12 +153,12 @@ async function textOf(read: ReturnType<SessionResources["read"]>): Promise<strin
  * `nbook.agent` 的真实 `sessions://` 声明（真实的授权规则），外面包一层：每次授权判断之前先调 `before`，给需要卡在
  * “判过、动磁盘之前”这个边界上的用例放故障。根列出要用的依赖换成空的（用例不列根）。
  */
-function hookedSessions(sessionsRoot: string, before: (operation: SchemeOperation, path: string) => void): MountedSchemeSpec {
+function hookedSessions(sessionsRoot: string, before: (operation: SchemeOperation, path: string) => void, listSessions: AgentSchemesOptions["listSessions"] = async () => []): MountedSchemeSpec {
     const none = () => () => undefined;
     const {sessions} = agentSchemes({
         sessionsRoot, profilesRoot: join(sessionsRoot, "..", "profiles"), tempContainer: null, docsRoot: null,
         evalDocs: {container: join(sessionsRoot, "..", "eval"), names: () => []},
-        listSessions: () => Promise.resolve([]), onSessionsChanged: none, onProfilesChanged: none, report: () => undefined,
+        listSessions, onSessionsChanged: none, onProfilesChanged: none, report: () => undefined,
         profiles: () => [], relations: new SessionRelations(),
         activity: () => [], allowedAgents: () => [],
         skills: {userRoot: join(sessionsRoot, "..", "skills"), list: () => [], item: () => undefined, onChanged: none, allowed: () => new Set()},
@@ -574,6 +575,30 @@ describe("浏览器访问 Agent 的方案", () => {
         w.settings.clock.advance(ROOT_BATCH_MS);
         return changedCount(messages) > before;
     }, {timeoutMs: 10_000});
+
+    test("浏览器在 200 项预算内保留近期子会话的祖先；Agent 仍按原有顺序平铺", async () => {
+        const sessions: Awaited<ReturnType<AgentSchemesOptions["listSessions"]>> = Array.from({length: 201}, (_, index) => ({
+            id: `s${String(index)}`, profile: WRITER, title: null, description: null, archived: false, background: false,
+            createdAt: index, lastActivityAt: index, turns: 0, throughSeq: 0,
+            ...(index > 0 ? {caller: {kind: "session" as const, id: "s0", callId: "spawn"}} : {}),
+        }));
+        const spec = hookedSessions(root, () => undefined, async () => sessions);
+        const caller = {consumer: {plugin: "nbook.explorer", entry: "browser", instanceId: "test-window", location: "browser" as const, client: "test", generation: 1, via: null}, agent: null};
+        const listed = await spec.root(caller);
+        expect(listed.entries).toHaveLength(200);
+        expect(listed.entries[0]).toMatchObject({name: "s0"});
+        expect(listed.entries[1]).toMatchObject({name: "s200", meta: {parent: "s0"}});
+        expect(listed.entries.some((entry) => entry.name === "s1")).toBe(false);
+        expect(listed.entries.every((entry) => !entry.name.includes("/"))).toBe(true);
+        const tools = await spec.root({...caller, agent: {session: "s200", profile: WRITER}});
+        expect(tools.entries).toHaveLength(200);
+        expect(tools.entries[0]).toMatchObject({name: "s200", meta: {parent: "s0"}});
+        expect(tools.entries.some((entry) => entry.name === "s0")).toBe(false);
+        const archived = hookedSessions(root, () => undefined, async () => sessions.map((session) => session.id === "s0" ? {...session, archived: true} : session));
+        expect((await archived.root(caller)).entries).toEqual([]);
+        const absent = hookedSessions(root, () => undefined, async () => sessions.slice(1));
+        expect((await absent.root(caller)).entries).toEqual([]);
+    });
 
     test("会话的根带标题与 Profile；浏览器不受 Agent 的写入限制，能写宿主写的附件目录；日志与 home 本身删不掉；新会话、改标题与 fork 时根推 changed", async () => {
         const w = await world();

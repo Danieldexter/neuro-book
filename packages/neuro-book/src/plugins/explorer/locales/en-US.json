@@ -199,6 +199,7 @@
         "delete": "Delete"
     },
     "tree": {
+        "childSessions": "Child sessions",
         "label": "Files",
         "projectRoot": "Project",
         "userRoot": "User Assets",

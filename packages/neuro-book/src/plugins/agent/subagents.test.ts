@@ -435,6 +435,7 @@ describe("资源地址的根", () => {
         const [sessionsRoot, profilesRoot] = await toolResults(parent, "nbook.agent.read");
         const children = entries(sessionsRoot!.text).slice(0, 2);
         expect(children.every((line) => line.includes("relation: 子会话") && line.includes("callId: "))).toBe(true);
+        expect(children.every((line) => line.includes(`parent: ${parent.id}`))).toBe(true);
         for (const child of [first!, second!]) expect(children.some((line) => lists(line, `sessions://${child.details!.sessionId!}`))).toBe(true);
         expect(entries(profilesRoot!.text).find((line) => lists(line, `profiles://${ADHOC_PROFILE}`))).toContain("subagent: 可派");
         expect(entries(profilesRoot!.text).find((line) => lists(line, `profiles://${MAIN_PROFILE}`))).toContain("subagent: 不可派");

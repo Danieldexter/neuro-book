@@ -23,6 +23,7 @@ import type {FilesResult, FilesService, Listing, RootsMessage, SchemeInfo, Schem
 
 import {childAddress, depthOf, isWithin, nameOf, parentAddress, rebase, rootAddress, schemeOf} from "./address";
 import {invalidation} from "./invalidate";
+import {sessionGroupMount, sessionTree, sessionTreeParent} from "./session-tree";
 
 export type RootStatus = {readonly kind: "unbound"} | {readonly kind: "live"} | {readonly kind: "ended"; readonly reason: string};
 
@@ -81,6 +82,8 @@ export interface TreeModel {
     /** 目录地址 → 缓存。读它的 `computed` 随任何槽的变化重新求值。 */
     readonly slots: Readonly<ShallowRef<ReadonlyMap<string, DirectorySlot>>>;
     readonly expanded: Readonly<ShallowRef<ReadonlySet<string>>>;
+    /** 显示父节点；子会话与虚拟分组不按真实文件路径求父级。 */
+    parent(id: string): string | null;
     /** 展开一个目录；展开挂载点时连带展开它的重点子目录。 */
     expand(address: string): void;
     collapse(address: string): void;
@@ -170,6 +173,7 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
     const store = new Map<string, Slot>();
     const slots = shallowRef<Map<string, DirectorySlot>>(new Map());
     const expanded = shallowRef<Set<string>>(new Set(options.expanded ?? [rootAddress("project")]));
+    let sessions = sessionTree([]);
     const ready = new Set<string>();
     const watches = new Map<string, () => void>();
     /** 结束了、不立即重订的挂载点订阅（键 → 原因）：收起（不再需要）、重试或刷新时清掉，之后再需要时重开。 */
@@ -201,7 +205,7 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
         options.onExpandedChange?.(expanded.value);
     };
     const rootOf = (address: string): RootState | undefined => {
-        const scheme = schemeOf(address);
+        const scheme = schemeOf(sessionGroupMount(address) ?? address);
         return roots.value.find((root) => root.scheme === scheme);
     };
     const live = (address: string): boolean => rootOf(address)?.status.kind === "live";
@@ -209,6 +213,12 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
     /** 目录在树上可见：它与全部祖先都展开、祖先都已列出，所在的根还在。 */
     const visible = (address: string): boolean => {
         if (!expanded.value.has(address)) return false;
+        const mount = sessionGroupMount(address);
+        if (mount !== null) return sessions.parents.has(address) && visible(mount);
+        if (schemeOf(address) === "sessions" && depthOf(address) === 1) {
+            const parent = sessions.parents.get(address);
+            return parent !== undefined && visible(parent);
+        }
         const parent = parentAddress(address);
         if (parent === null) return rootOf(address) !== undefined;
         return visible(parent) && store.get(parent)?.listing != null;
@@ -238,6 +248,7 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
             if (result.ok) {
                 owner.listing = result.value.listing;
                 owner.virtual = result.value.virtual;
+                if (address === "sessions://") sessions = sessionTree(owner.virtual?.entries ?? []);
                 owner.error = null;
                 owner.stale = false;
                 // 在途期间已经变了（例如子目录改了名、展开已改写到新地址）：旧快照不能证明谁不在了，等重列的结果再修剪。
@@ -269,6 +280,7 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
     const ensureVisible = (): void => {
         if (disposed) return;
         for (const address of expanded.value) {
+            if (sessionGroupMount(address) !== null) continue;
             if (!live(address) || !visible(address)) continue;
             const slot = store.get(address);
             if (slot === undefined || (slot.stale && slot.request === null)) request(address);
@@ -290,7 +302,7 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
         const present = new Set(listing.entries.filter((entry) => entry.kind === "directory").map((entry) => childAddress(directory, entry.name)));
         const absent = [...expanded.value].filter((address) => parentAddress(address) === directory && !present.has(address) && !isFocus(address));
         if (absent.length === 0) return;
-        for (const address of [...expanded.value]) if (absent.some((gone) => isWithin(address, gone))) expanded.value.delete(address);
+        for (const address of [...expanded.value]) if (absent.some((gone) => isWithin(sessionGroupMount(address) ?? address, gone))) expanded.value.delete(address);
         expandedChanged();
     };
 
@@ -427,6 +439,7 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
     const syncWatches = (): void => {
         const wanted = new Map<string, Unit>();
         for (const address of expanded.value) {
+            if (sessionGroupMount(address) !== null) continue;
             const root = rootOf(address);
             if (root?.kind !== "mounted" || root.status.kind !== "live" || !visible(address)) continue;
             const unit = unitOf(address);
@@ -483,10 +496,11 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
         roots,
         slots,
         expanded,
+        parent: (id) => sessionTreeParent(id, sessions),
         expand: (address) => {
             const added = [address];
             const root = rootOf(address);
-            if (root?.kind === "mounted" && root.focus !== null && depthOf(address) === 1) added.push(childAddress(address, root.focus));
+            if (sessionGroupMount(address) === null && root?.kind === "mounted" && root.focus !== null && depthOf(address) === 1) added.push(childAddress(address, root.focus));
             let changed = false;
             for (const item of added) {
                 if (expanded.value.has(item)) continue;
@@ -519,6 +533,7 @@ export function createTreeModel(options: TreeModelOptions): TreeModel {
             ensureVisible();
         },
         retry: (address) => {
+            if (sessionGroupMount(address) !== null) return;
             const unit = unitOf(address);
             if (unit.kind === "mount" && unit.address === address && ended.delete(unit.key)) {
                 publishMount(unit.key);

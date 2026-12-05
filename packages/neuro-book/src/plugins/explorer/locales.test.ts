@@ -90,6 +90,7 @@ const LEGACY: Readonly<Record<string, {readonly "zh-CN": string; readonly "en-US
     "tree.userRoot": {"zh-CN": "用户资产", "en-US": "User Assets"},
     "tree.noProject": {"zh-CN": "尚未打开项目", "en-US": "No project open"},
     "tree.loading": {"zh-CN": "正在读取…", "en-US": "Loading…"},
+    "tree.childSessions": {"zh-CN": "子会话", "en-US": "Child sessions"},
     "tree.readFailedRetry": {"zh-CN": "读取失败：{reason}。点击重试", "en-US": "Could not read: {reason}. Click to retry"},
     "tree.manifestUnreadable": {"zh-CN": "清单读不出，按普通文件夹显示：{reason}", "en-US": "Manifest unreadable, shown as a plain folder: {reason}"},
     "tree.manifestInvalid": {"zh-CN": "清单不合法，按普通文件夹显示：{reason}", "en-US": "Invalid manifest, shown as a plain folder: {reason}"},
