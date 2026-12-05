@@ -4,6 +4,10 @@ NeuroBook 应用（`@notnotype/neuro-book`）、Windows 桌面版与插件 SDK�
 
 ## [Unreleased]
 
+### 新增
+
+- 剧情侧栏增加“内容导图”，可按活页夹卷章与已有剧情线关联浏览树形节点，并打开章节正文或剧情变更。
+
 ### 修复
 
 - 修复资源管理器展开和收起目录时子项短暂盖住相邻行的问题，保留滑动和淡入淡出动画（移植 sevenfate 的 [#271](https://github.com/notnotype/neuro-book/pull/271)）。

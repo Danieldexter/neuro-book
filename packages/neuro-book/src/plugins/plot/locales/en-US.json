@@ -10,6 +10,9 @@
         "open-goals": {
             "title": "Open Goals"
         },
+        "open-map": {
+            "title": "Open Content Map"
+        },
         "show-sidebar": {
             "title": "Show Plot"
         }
@@ -28,6 +31,9 @@
         },
         "goals": {
             "title": "Goals"
+        },
+        "map": {
+            "title": "Content Map"
         }
     },
     "tagViews": {
@@ -50,6 +56,26 @@
         "tables": "Tables",
         "lines": "Plot lines",
         "noLines": "No plot lines yet"
+    },
+    "map": {
+        "chapters": "Volumes and chapters",
+        "mode": "Map view",
+        "chapter": "Chapter {{id}} {{title}}",
+        "untitledGroup": "Untitled group",
+        "unlisted": "Unarranged",
+        "missingText": "Text missing",
+        "written": "Written",
+        "plan": "Planned",
+        "expand": "Expand {{name}}",
+        "collapse": "Collapse {{name}}",
+        "noChapters": "No chapter outline yet",
+        "noChanges": "No linked story changes yet",
+        "showLines": "View plot lines",
+        "showChapters": "View chapters",
+        "binderFailed": "The chapter outline could not be loaded. Try again.",
+        "linesFailed": "Plot lines could not be loaded. Try again.",
+        "changesFailed": "Links for this plot line could not be loaded. Try again.",
+        "openFailed": "The node could not be opened. Try again."
     },
     "page": {
         "unbound": "Available after opening a work",
