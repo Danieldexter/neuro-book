@@ -9,6 +9,9 @@ self.onmessage = ({data}: MessageEvent<{ids: string[]; pairs: [string, string][]
     const sim = forceSimulation(nodes).force("link", forceLink<Particle, typeof links[number]>(links).id(n => n.id).distance(52))
         .force("charge", forceManyBody().strength(-100)).force("space", forceCollide(10))
         .force("x", forceX().strength(0.035)).force("y", forceY().strength(0.035)).stop();
-    sim.tick(160);
-    self.postMessage(nodes.map(n => ({id: n.id, x: n.x!, y: n.y!})));
+    const send = (done:boolean) => self.postMessage({done,nodes:nodes.map(n => ({id:n.id,x:n.x!,y:n.y!}))});
+    const early = nodes.length >= 200 ? 16 : 0;
+    if (early) { sim.tick(early); send(false); }
+    sim.tick(160-early);
+    send(true);
 };

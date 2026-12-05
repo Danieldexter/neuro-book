@@ -58,6 +58,12 @@
         "noLines": "No plot lines yet"
     },
     "network": {
+        "left": "Rotate left (Shift-drag to rotate freely)",
+        "right": "Rotate right (Shift-drag to rotate freely)",
+        "resetAngle": "Reset angle",
+        "legend": "Node legend",
+        "fold": "Collapse connections",
+        "expand": "Expand connections",
         "view": "Relationship view",
         "tree": "Tree",
         "title": "Network",

@@ -19,14 +19,15 @@ const snapshots = new Map<string, string>();
 test.beforeAll(async () => {
     root = await createTestTmpRoot("neuro-book-e2e", "content-map");
     const projects: Array<{id: string; name: string; path: string}> = [];
-    for (const name of ["map-a", "map-b"]) {
+    for (const name of ["map-a", "map-b", "map-large"]) {
         const path = join(root, name);
         const {stdout} = await promisify(execFile)("bun", ["scripts/canon-sample.ts", "--plot", "--modules", path], {cwd: PACKAGE_ROOT});
         projects.push({id: (JSON.parse(stdout) as {projectId: string}).projectId, name, path});
         const binder = join(path, "manuscripts.binder", "binder.xml");
         const source = await readFile(binder, "utf8");
-        const chapters = source.match(/<chapter[^>]*\/>/gu) ?? [];
-        await writeFile(binder, `<binder nextId="99"><group title="${name} 第一卷">${chapters[0]}<group title="卷中卷">${chapters.slice(1).join("")}</group></group></binder>`);
+        const chapters: string[] = source.match(/<chapter[^>]*\/>/gu) ?? [];
+        if (name === "map-large") chapters.push(...Array.from({length:1500},(_,i) => `<chapter id="${100+i}" title="合成章节 ${i+1}"/>`));
+        await writeFile(binder, `<binder nextId="${name === "map-large" ? 1600 : 99}"><group title="${name} 第一卷">${chapters[0]}<group title="卷中卷">${chapters.slice(1).join("")}</group></group></binder>`);
         await writeFile(join(path, "manuscripts.binder", "00098-未编排验收.md"), `${name} 的合成验收正文。\n`);
         for (const file of await readdir(join(path, "manuscripts.binder"))) snapshots.set(join(path, "manuscripts.binder", file), await readFile(join(path, "manuscripts.binder", file), "utf8"));
     }
@@ -118,6 +119,42 @@ test("作品关系树可沿人物原地展开，补充构思，沿剧情线返�
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+for (const project of ["map-b","map-large"]) test(`首次打开全书点图可交互并完成布局 · ${project}`, async ({page}, info) => {
+    await page.addInitScript(() => {
+        window.Worker = class extends Worker {
+            constructor(url:string | URL, options?:WorkerOptions) {
+                super(url,options);
+                if (String(url).includes("relation-layout.worker")) performance.mark("network-layout-start");
+            }
+        };
+    });
+    await openMap(page, project);
+    await page.getByRole("radio", {name:"关系树",exact:true}).click();
+    await expect(page.locator(".tree .root").first()).toBeVisible();
+    const timing = await page.getByRole("radio",{name:"点图",exact:true}).evaluate(async button => {
+        const start = performance.now();
+        (button as HTMLElement).click();
+        let first = 0;
+        for (;;) {
+            await new Promise(requestAnimationFrame);
+            const network = document.querySelector("[data-relation-network]");
+            const dots = network?.querySelectorAll("[data-dot]");
+            if (dots?.length && !first) first = performance.now() - start;
+            if (first && !network?.querySelector('[role="status"]')) {
+                const [worker] = performance.getEntriesByName("network-layout-start");
+                return {nodes:dots!.length, first:Math.round(first), stable:Math.round(performance.now()-start), dataAndPrep:Math.round(worker.startTime-start)};
+            }
+            if (performance.now()-start > 15000) throw new Error("等待点图超时");
+        }
+    });
+    if (project === "map-large") {
+        expect(timing.nodes).toBeGreaterThan(1500);
+        expect(timing.first).toBeLessThan(timing.stable);
+    }
+    await info.attach("network-timing",{body:JSON.stringify(timing),contentType:"application/json"});
+    console.log("network-timing", timing);
+});
+
 test("多起点共享焦点、点图合并节点，命名连线可回树查看", async ({page}, info) => {
     await openMap(page, "map-a");
     await page.getByRole("radio", {name:"关系树",exact:true}).click();
@@ -131,21 +168,48 @@ test("多起点共享焦点、点图合并节点，命名连线可回树查看",
     await choose("星瑕", "从人物或剧情线开始");
     await map.getByRole("button",{name:"添加对照"}).click();
     await choose("星瑾", "添加对照");
-    const columns = map.locator("[data-compare-root]");
-    const sister = columns.first().locator("li").filter({has:page.getByText("→ 妹妹",{exact:true})}).first();
-    await sister.getByRole("button",{name:"星瑾",exact:true}).click();
-    await expect(sister).toContainText("已在此路径");
-    await expect(columns.nth(1).locator(".root")).toHaveClass(/focused/u);
+    const tree = map.locator("[data-joined-tree]");
+    const card = (name:string) => tree.locator("[data-tree-id]").and(tree.getByRole("button",{name,exact:true}));
+    await expect(card("星瑾")).toHaveCount(1);
+    await card("星瑾").click();
+    await expect(tree.locator(".inspector")).toContainText("← 妹妹");
+    const compactCount = await tree.locator("[data-tree-id]").count();
+    await tree.getByRole("button",{name:"展开关联"}).click();
+    await expect.poll(() => tree.locator("[data-tree-id]").count()).toBeGreaterThan(compactCount);
+    await tree.getByRole("button",{name:"收起关联"}).click();
+    await expect(tree.locator("[data-tree-id]")).toHaveCount(compactCount);
+    const firstId = await card("星瑕").getAttribute("data-tree-id");
+    const sisterId = await card("星瑾").getAttribute("data-tree-id");
+    await expect(tree.locator(`[data-from="${firstId}"][data-to="${sisterId}"]`).first()).toBeAttached();
     await map.getByRole("radio",{name:"点图",exact:true}).click();
     const network = map.locator("[data-relation-network]");
     const dot = (name: string) => network.locator("[data-dot]").and(network.getByRole("button",{name,exact:true}));
     await expect(dot("星瑾")).toHaveCount(1);
     await expect(dot("星瑾")).toHaveAttribute("aria-pressed","true");
     await expect(network.locator(".details")).toContainText("← 妹妹");
+    const personColor = await dot("星瑾").locator(".dot").evaluate(el => getComputedStyle(el).fill);
+    expect(await network.locator('[data-kind="event"] .dot').first().evaluate(el => getComputedStyle(el).fill)).not.toBe(personColor);
+    const before = await dot("星瑾").locator(".dot").boundingBox();
+    await network.getByRole("button",{name:/向右旋转/}).click();
+    const after = await dot("星瑾").locator(".dot").boundingBox();
+    expect(Math.abs(after!.x+after!.width/2-before!.x-before!.width/2)).toBeLessThan(2);
+    await expect(dot("星瑾").locator("text")).toHaveAttribute("transform",/rotate\(-15\)/);
+    await network.getByRole("button",{name:"回正"}).click();
+    await network.getByRole("button",{name:"放大画布"}).click();
+    await expect(network.locator('[data-kind="event"] text').first()).toBeAttached();
+    await network.getByRole("button",{name:"查看全图"}).click();
     await dot("做个好哥哥").press("Enter");
     await network.getByRole("button",{name:"加入对照"}).click();
     await network.getByRole("radio",{name:"所选起点"}).click();
     await expect(dot("做个好哥哥")).toHaveCount(1);
+    const bounds = (await network.locator("svg.surface").boundingBox())!;
+    await page.keyboard.down("Shift");
+    await page.mouse.move(bounds.x+5,bounds.y+5);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x+35,bounds.y+5,{steps:4});
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect(network.getByRole("button",{name:"回正"})).toBeVisible();
     await network.getByRole("button",{name:"连线",exact:true}).click();
     await dot("星瑕").locator(".dot").dragTo(dot("做个好哥哥").locator(".dot"));
     await map.getByRole("textbox",{name:"关系名称"}).fill("牵动结局");
@@ -154,15 +218,19 @@ test("多起点共享焦点、点图合并节点，命名连线可回树查看",
     await expect(network.locator(".details")).toContainText("← 牵动结局");
     await page.screenshot({path:info.outputPath("relation-network.png")});
     await map.getByRole("radio",{name:"树形",exact:true}).click();
-    await expect(columns).toHaveCount(3);
-    await expect(sister).toContainText("已在此路径");
-    await expect(columns.first()).toContainText("→ 牵动结局");
-    await expect(columns.nth(2)).toContainText("← 牵动结局");
+    await expect(card("做个好哥哥")).toHaveCount(1);
+    const lineId = await card("做个好哥哥").getAttribute("data-tree-id");
+    await expect(tree.locator(`[data-from="${firstId}"][data-to="${lineId}"]`).first()).toBeAttached();
+    await expect(tree.locator(`[data-from="${sisterId}"][data-to="${lineId}"]`).first()).toBeAttached();
+    await expect(tree.locator(".inspector")).toContainText("← 牵动结局");
+    await card("星瑕").click();
+    await expect(tree.locator(".inspector")).toContainText("→ 牵动结局");
+    await page.screenshot({path:info.outputPath("joined-tree.png")});
     await page.setViewportSize({width:390,height:844});
-    await expect.poll(() => map.locator(".columns").evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect.poll(() => tree.locator(".viewport").evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await columns.nth(2).getByRole("button",{name:"移除对照「做个好哥哥」"}).click();
-    await expect(columns).toHaveCount(2);
+    await map.getByRole("button",{name:"移除对照「做个好哥哥」"}).click();
+    await expect(map.getByRole("button",{name:/移除对照/})).toHaveCount(2);
     await page.setViewportSize({width:1440,height:900});
     await openMap(page, "map-b");
     await page.getByRole("radio",{name:"关系树",exact:true}).click();

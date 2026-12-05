@@ -1,8 +1,29 @@
 import type {GraphItem, MapEntity, RelationEdge} from "../core/author/relation-map";
 import type {Board} from "./idea-board";
 import type {Drafts} from "./relation-drafts";
+import type {ContentMapNode, ContentMapTarget} from "./content-map";
+import type {usePlotText} from "./text";
 
 export type NetworkEdge = RelationEdge & {draftId?: string};
+export type RelationGraph = ReturnType<typeof relationNetwork>;
+
+export function entityTitle(node: MapEntity, chapters: ReadonlyMap<string, ContentMapNode>, text: ReturnType<typeof usePlotText>) {
+    if (node.kind !== "chapter") return node.name || text("ideas.untitled");
+    const chapter = chapters.get(node.name);
+    return text("map.chapter", {id: chapter?.chapter ?? node.name, title: chapter?.label ?? ""});
+}
+
+export function entityTarget(node: MapEntity | undefined | null, chapters: ReadonlyMap<string, ContentMapNode>): ContentMapTarget | undefined {
+    if (node?.kind === "chapter") return chapters.get(node.name)?.target;
+    if (node?.kind === "event" || node?.kind === "plan") return {kind:"change", id:node.id};
+}
+
+export function edgeTitle(e: NetworkEdge, text: ReturnType<typeof usePlotText>) {
+    if (e.label) return e.label;
+    if (e.via === "idea") return text("relations.note");
+    if (e.via === "causes" || e.via === "related") return text(`ideas.${e.via}`);
+    return text(`relations.edge.${e.via}`);
+}
 
 /** ID 标识实体，两个同名人物各自保留。已删除的灵感卡片不会因旧连线快照重新出现。 */
 export function relationNetwork(items: readonly GraphItem[], chapters: Iterable<string>, drafts?: Drafts, ideas?: Board) {

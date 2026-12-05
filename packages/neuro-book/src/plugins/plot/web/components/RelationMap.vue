@@ -3,7 +3,7 @@ import {computed, nextTick, shallowRef, watch} from "vue";
 import {Button, Input, SearchSelect, SegmentedControl, Select, Textarea} from "@notnotype/nb-ui/components";
 import type {CanonReads} from "nbook/plugins/canon/shared/reads";
 import type {MapEntity} from "../../core/author/relation-map";
-import type {PlotAuthorClient} from "../author";
+import type {AuthorOutputs, PlotAuthorClient} from "../author";
 import type {ContentMapNode, ContentMapTarget} from "../content-map";
 import {createRelationDrafts} from "../relation-drafts";
 import type {DraftRoot, RelationDrafts} from "../relation-drafts";
@@ -11,6 +11,7 @@ import {useRelationRows} from "../relation-rows";
 import {usePlotText} from "../text";
 import RelationBranch from "./RelationBranch.vue";
 import RelationNetwork from "./RelationNetwork.vue";
+import RelationComparison from "./RelationComparison.vue";
 import type {IdeaBoard} from "../idea-board";
 import {relationNetwork} from "../relation-network";
 
@@ -27,6 +28,14 @@ const focus = shallowRef<MapEntity | null>(null);
 const mode = shallowRef("tree");
 const visited = shallowRef(false);
 watch(mode, m => { if (m === "network") visited.value = true; });
+const pages = props.reads.useExternalList<{}, AuthorOutputs["relationGraph"]>("relationGraph",
+    () => visited.value || columns.value.length > 1 ? {} : null,
+    (_, cursor, limit) => props.client.call("relationGraph", {cursor, limit}), 200);
+watch(pages.state, state => {
+    if (state?.more && !state.stale && !state.error) pages.more();
+}, {immediate:true, flush:"post"});
+const loadingGraph = computed(() => !pages.state.value || pages.state.value.loading || pages.state.value.more);
+const graph = computed(() => relationNetwork(pages.state.value?.items ?? [], props.chapters.keys(), drafts?.board.value, props.ideas?.board.value));
 const compareQuery = shallowRef("");
 const adding = shallowRef(false);
 const compareRows = useRelationRows(props.reads, props.client, () => adding.value ? {query: compareQuery.value} : null);
@@ -190,25 +199,24 @@ function remove() {
                 <Button v-if="editing" type="button" size="sm" variant="ghost" :disabled="!writable" @click="remove">{{ text(confirmRemove ? 'relations.removeRoot' : 'relations.remove') }}</Button>
             </div>
         </form>
-        <div v-show="mode === 'tree'" class="columns" :class="{multiple: columns.length > 1}">
-            <section v-for="node in columns" :key="node.id" class="column" :data-compare-root="node.id">
-                <div v-if="columns.length > 1" class="heading"><strong>{{ node.name }}</strong><Button variant="ghost" size="sm" :aria-label="text('network.drop',{name:node.name})" @click="dropColumn(node.id)">×</Button></div>
-                <div class="tree" tabindex="0" :aria-label="node.name">
-                    <RelationBranch :node="node" :focus-id="focus?.id" :path="[]" :chapters="chapters" :reads="reads" :client="client" :drafts="drafts" :idea-graph="ideaGraph" @focus="focus = $event" @open="emit('open', $event)" @edit="extend" @revise="revise" />
-                </div>
-            </section>
+        <div v-if="columns.length > 1" class="tools">
+            <Button v-for="node in columns" :key="node.id" size="sm" variant="ghost" :aria-label="text('network.drop',{name:node.name})" @click="dropColumn(node.id)">{{ node.name }} ×</Button>
         </div>
-        <RelationNetwork v-if="visited" v-show="mode === 'network'" :active="mode === 'network'" :reads="reads" :client="client" :chapters="chapters" :ideas="ideas" :drafts="drafts" :roots="columns" :focus="focus" :writable="writable" @focus="focus = $event" @compare="addColumn" @connect="connect" @revise="revise" @open="emit('open', $event)" />
+        <div v-if="selected" v-show="mode === 'tree' && columns.length === 1" class="tree" tabindex="0" :aria-label="selected.name">
+            <RelationBranch :key="selected.id" :node="selected" :focus-id="focus?.id" :path="[]" :chapters="chapters" :reads="reads" :client="client" :drafts="drafts" :idea-graph="ideaGraph" @focus="focus = $event" @open="emit('open', $event)" @edit="extend" @revise="revise" />
+        </div>
+        <template v-if="mode === 'network' || columns.length > 1">
+            <p v-if="pages.state.value?.error" role="alert">{{ text('relations.failed') }} <Button size="sm" @click="reads.retry()">{{ text('page.retry') }}</Button></p>
+            <p v-else-if="loadingGraph" role="status">{{ text('page.loading') }}</p>
+        </template>
+        <RelationComparison v-if="columns.length > 1" v-show="mode === 'tree'" :graph="graph" :roots="columns" :focus="focus" :chapters="chapters" :writable="writable" @focus="focus = $event" @open="emit('open',$event)" @edit="extend" @revise="revise" />
+        <RelationNetwork v-if="visited" v-show="mode === 'network'" :active="mode === 'network'" :graph="graph" :ready="!loadingGraph && !pages.state.value?.error" :chapters="chapters" :ideas="ideas" :roots="columns" :focus="focus" :writable="writable" @focus="focus = $event" @compare="addColumn" @connect="connect" @revise="revise" @open="emit('open', $event)" />
     </section>
 </template>
 <style scoped>
 .relation-map { container:relation / inline-size; min-width:0; font-size:var(--text-sm); }
 .tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; }
 .picker { flex:1 1 12rem; max-width:24rem; }
-.columns { display:flex; gap:8px; overflow-x:auto; margin-top:12px; }
-.column { min-width:0; flex:1 0 100%; border:1px solid var(--divider); border-radius:var(--radius-control); }
-.multiple .column { flex:1 0 min(16rem, 90%); container:relation / inline-size; }
-.heading { display:flex; align-items:center; justify-content:space-between; padding:4px 10px; border-bottom:1px solid var(--divider); }
-.tree { max-width:100%; max-height:64vh; overflow:auto; padding:16px 10px; }
+.tree { margin-top:12px; border:1px solid var(--divider); border-radius:var(--radius-control); max-width:100%; max-height:64vh; overflow:auto; padding:16px 10px; }
 .draft-form { display:grid; max-width:30rem; gap:8px; padding:12px; margin-top:10px; border:1px solid var(--divider); border-radius:var(--radius-control); }
 </style>

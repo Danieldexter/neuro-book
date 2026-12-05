@@ -58,6 +58,12 @@
         "noLines": "还没有剧情线"
     },
     "network": {
+        "left": "向左旋转（Shift 拖动可自由旋转）",
+        "right": "向右旋转（Shift 拖动可自由旋转）",
+        "resetAngle": "回正",
+        "legend": "节点图例",
+        "fold": "收起关联",
+        "expand": "展开关联",
         "view": "关系视图",
         "tree": "树形",
         "title": "点图",
