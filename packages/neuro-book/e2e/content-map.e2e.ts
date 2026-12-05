@@ -21,7 +21,7 @@ test.beforeAll(async () => {
     const projects: Array<{id: string; name: string; path: string}> = [];
     for (const name of ["map-a", "map-b"]) {
         const path = join(root, name);
-        const {stdout} = await promisify(execFile)("bun", ["scripts/canon-sample.ts", "--plot", path], {cwd: PACKAGE_ROOT});
+        const {stdout} = await promisify(execFile)("bun", ["scripts/canon-sample.ts", "--plot", "--modules", path], {cwd: PACKAGE_ROOT});
         projects.push({id: (JSON.parse(stdout) as {projectId: string}).projectId, name, path});
         const binder = join(path, "manuscripts.binder", "binder.xml");
         const source = await readFile(binder, "utf8");
@@ -54,6 +54,69 @@ async function openMap(page: Page, project: string): Promise<void> {
     }).toPass({timeout: 15_000});
     await expect(page.locator('[data-plot-page="map"]')).toBeVisible();
 }
+
+test("作品关系树可沿人物原地展开，补充构思，沿剧情线返回章节", async ({page}, info) => {
+    await openMap(page, "map-a");
+    const openTree = () => page.getByRole("radio", {name: "关系树", exact: true}).click();
+    await openTree();
+    const tree = page.locator("[data-relation-map]");
+    const choose = async (name: string, field = "从人物或剧情线开始") => {
+        const picker = tree.getByRole("combobox", {name: field});
+        await picker.click();
+        await picker.fill(name);
+        await expect(picker).toHaveValue(name);
+        await page.getByRole("option").filter({hasText: name}).first().click();
+    };
+    await choose("星瑕");
+    const sister = tree.locator("li").filter({has: page.getByText("→ 妹妹", {exact:true})}).first();
+    await sister.getByRole("button", {name:"星瑾", exact:true}).click();
+    await expect(sister).toContainText("← 妹妹");
+    await expect(sister).toContainText("已在此路径");
+    await expect(tree.locator(".root")).toContainText("星瑕");
+    await tree.getByRole("button", {name: "在「星瑕」旁添加", exact:true}).first().click();
+    await choose("星瑾", "选择关联对象");
+    await tree.getByRole("textbox", {name:"关系名称"}).fill("共同保管钥匙");
+    await tree.getByRole("button", {name:"保存",exact:true}).click();
+    await expect(tree).toContainText("共同保管钥匙");
+    await tree.getByRole("button", {name:"新增起点"}).click();
+    await tree.getByRole("textbox", {name:"名称",exact:true}).fill("构思中的访客");
+    await tree.getByRole("button", {name:"保存",exact:true}).click();
+    await tree.getByRole("button", {name:"在「构思中的访客」旁添加"}).click();
+    await tree.getByRole("button", {name:"挂灵感"}).click();
+    await tree.getByRole("textbox", {name:"灵感"}).fill("他为什么回来？");
+    await tree.getByRole("button", {name:"保存",exact:true}).click();
+    await expect(tree).toContainText("他为什么回来？");
+    await expect(tree.getByText("正在保存…")).toHaveCount(0);
+    await openMap(page, "map-a");
+    await openTree();
+    await choose("构思中的访客");
+    await expect(tree).toContainText("他为什么回来？");
+    await tree.getByRole("button", {name:"编辑起点"}).click();
+    await tree.getByRole("textbox", {name:"名称",exact:true}).fill("旧友");
+    await tree.getByRole("button", {name:"保存",exact:true}).click();
+    await expect(tree.locator(".root")).toContainText("旧友");
+    await expect(tree).toContainText("他为什么回来？");
+    await tree.getByRole("button", {name:"编辑起点"}).click();
+    await tree.getByRole("button", {name:"删除这条构思"}).click();
+    await tree.getByRole("button", {name:"删除起点、关联和灵感"}).click();
+    await expect(tree).not.toContainText("他为什么回来？");
+    await choose("星瑾");
+    await expect(tree).toContainText("← 共同保管钥匙");
+    await choose("做个好哥哥");
+    await tree.getByRole("button", {name:"在阳台读《如何做个好哥哥》", exact:true}).click();
+    await expect(tree.getByRole("button", {name:/^第 1 章/u}).first()).toBeVisible();
+    await page.screenshot({path: info.outputPath("relation-tree.png")});
+    await tree.getByRole("button", {name:/^第 \d+ 章/u}).first().click();
+    await expect(page.locator("[data-editor-group-active] [data-editor-prose]")).toBeVisible();
+    await openMap(page, "map-b");
+    await openTree();
+    await choose("星瑾");
+    await expect(tree).toContainText("← 妹妹");
+    await expect(tree).not.toContainText("共同保管钥匙");
+    await page.setViewportSize({width:390, height:844});
+    await expect(tree.locator(".root")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
 
 test("从章节与空白处创作、多因一果、编辑关系与多章引用、刷新与跨窗口冲突", async ({page, browser}, info) => {
     test.setTimeout(120_000);

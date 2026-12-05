@@ -36,6 +36,7 @@ import {createPlotAuthorClient} from "./author";
 import type {PlotAuthorClient} from "./author";
 import type {ContentMapTarget} from "./content-map";
 import type {IdeaBoard} from "./idea-board";
+import type {RelationDrafts} from "./relation-drafts";
 import {tableTitle} from "./pages";
 import type {GoalsPageState, LedgerPageState, PlotTable, SecretsPageState} from "./pages";
 
@@ -147,6 +148,8 @@ export const plotBrowserPlugin: PluginDefinition = {
             const files = resolvedFiles.status === "resolved" ? resolvedFiles.instance : null;
             const storage = await context.services.resolve(storageKey);
             let ideas: IdeaBoard | undefined;
+            let relations: RelationDrafts | undefined;
+            const getRelations = storage.status === "resolved" ? (create: typeof import("./relation-drafts").createRelationDrafts) => relations ??= create(storage.instance) : undefined;
             const getIdeas = storage.status === "resolved" ? (create: typeof import("./idea-board").createIdeaBoard) => ideas ??= create(storage.instance) : undefined;
             const client = createPlotAuthorClient(() => context.remote);
             const execute = (id: string, args: unknown): void => void commands?.execute(id, args);
@@ -195,7 +198,7 @@ export const plotBrowserPlugin: PluginDefinition = {
                         [SECRETS_PAGE]: tablePage<SecretsPageState>("secrets", () => import("./components/SecretsPage.vue"), () => ({position: "", planned: false, segment: "all", people: null}), {reads, client, open}, shown),
                         [LEDGER_PAGE]: tablePage<LedgerPageState>("ledger", () => import("./components/LedgerPage.vue"), () => ({position: "", planned: false, segment: "unpaid"}), {reads, client, open}, shown),
                         [GOALS_PAGE]: tablePage<GoalsPageState>("goals", () => import("./components/GoalsPage.vue"), () => ({position: "", planned: false, holder: null, finished: false, collapsed: []}), {reads, client, open}, shown),
-                        [MAP_PAGE]: tablePage("map", () => import("./components/ContentMapPage.vue"), () => ({}), {reads, client, files, getIdeas, open: openMapTarget}, shown),
+                        [MAP_PAGE]: tablePage("map", () => import("./components/ContentMapPage.vue"), () => ({}), {reads, client, files, getIdeas, getRelations, open: openMapTarget}, shown),
                     },
                     [COMMANDS_POINT]: commandImplementations,
                     [CANON_TAG_VIEWS_POINT]: {

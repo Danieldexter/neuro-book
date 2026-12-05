@@ -11,11 +11,13 @@ import type {ContentMapNode, ContentMapTarget} from "../content-map";
 import {createIdeaBoard} from "../idea-board";
 import type {IdeaBoard} from "../idea-board";
 import IdeaCanvas from "./IdeaCanvas.vue";
+import RelationMap from "./RelationMap.vue";
+import type {RelationDrafts, createRelationDrafts} from "../relation-drafts";
 import {usePlotText} from "../text";
 import ContentMapTree from "./ContentMapTree.vue";
 import PlotLineMap from "./PlotLineMap.vue";
 
-const props = defineProps<{reads: CanonReads; client: PlotAuthorClient; files: Pick<FilesService, "read" | "list" | "watch"> | null; getIdeas?: (create: typeof createIdeaBoard) => IdeaBoard; open: (target: ContentMapTarget) => Promise<boolean>; state?: object}>();
+const props = defineProps<{reads: CanonReads; client: PlotAuthorClient; files: Pick<FilesService, "read" | "list" | "watch"> | null; getRelations?: (create: typeof createRelationDrafts) => RelationDrafts; getIdeas?: (create: typeof createIdeaBoard) => IdeaBoard; open: (target: ContentMapTarget) => Promise<boolean>; state?: object}>();
 const text = usePlotText();
 const mode = shallowRef("chapters");
 const revision = shallowRef(0);
@@ -25,7 +27,7 @@ const binder = props.reads.useExternal("content-map-binder", () => ({revision: r
 const lines = props.reads.useExternal("plotLines", () => mode.value === "lines" ? {} : null, (input) => props.client.call("plotLines", input));
 const ideas = props.reads.connection.value === "no-project" ? undefined : props.getIdeas?.(createIdeaBoard);
 const canvas = shallowRef<InstanceType<typeof IdeaCanvas> | null>(null);
-const options = computed(() => [{value: "chapters", label: text("map.chapters")}, {value: "lines", label: text("sidebar.lines")}, ...(ideas ? [{value: "ideas", label: text("ideas.title")}] : [])]);
+const options = computed(() => [{value: "chapters", label: text("map.chapters")}, {value: "relations", label: text("relations.title")}, {value: "lines", label: text("sidebar.lines")}, ...(ideas ? [{value: "ideas", label: text("ideas.title")}] : [])]);
 const chapters = computed(() => {
     const result = new Map<string, ContentMapNode>();
     const map = binder.value?.data;
@@ -76,10 +78,11 @@ if (props.files !== null) {
         <h1 class="mb-4 text-[length:var(--text-lg)] font-medium">{{ text('editorPages.map.title') }}</h1>
         <p v-if="props.reads.connection.value === 'no-project'" role="status" class="text-[length:var(--text-sm)] text-[var(--text-muted)]">{{ text('page.unbound') }}</p>
         <template v-else>
-            <SegmentedControl class="mb-4" size="sm" :aria-label="text('map.mode')" :options="options" v-model="mode" />
+            <SegmentedControl class="mb-4" size="sm" wrap :aria-label="text('map.mode')" :options="options" v-model="mode" />
             <p v-if="openFailed" role="alert" class="mb-3 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.openFailed') }}</p>
             <p v-if="binder?.error" role="alert" class="mb-3 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.binderFailed') }} <Button size="sm" variant="ghost" @click="props.reads.retry()">{{ text('page.retry') }}</Button></p>
             <IdeaCanvas v-if="mode === 'ideas' && ideas" ref="canvas" :store="ideas" :chapters="chapters" @open="open" />
+            <RelationMap v-else-if="mode === 'relations'" :reads="reads" :client="client" :chapters="chapters" :get-drafts="props.getRelations" @open="open" />
             <p v-else-if="binder === null || binder.loading" role="status" aria-busy="true" class="py-8 text-[length:var(--text-sm)] text-[var(--text-muted)]">{{ text('page.loading') }}</p>
             <div v-else-if="binder.data && !binder.error" class="max-w-full overflow-x-auto pb-3" data-map-canvas>
                 <template v-if="mode === 'chapters'">
