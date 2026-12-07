@@ -1,8 +1,8 @@
 ---
 schema: nbook.task/v2
 taskId: t01-comment-drafts
-status: active
-updated: 2026-12-06
+status: done
+updated: 2026-12-07
 ---
 
 # 选区批注与对话草稿

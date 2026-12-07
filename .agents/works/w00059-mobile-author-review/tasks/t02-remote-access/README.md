@@ -1,8 +1,8 @@
 ---
 schema: nbook.task/v2
 taskId: t02-remote-access
-status: active
-updated: 2026-12-06
+status: done
+updated: 2026-12-07
 ---
 
 # 受 Cloudflare Access 保护的手机入口

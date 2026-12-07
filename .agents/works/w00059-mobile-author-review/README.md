@@ -2,8 +2,8 @@
 schema: nbook.work/v1
 workId: w00059-mobile-author-review
 issueId: null
-status: active
-updated: 2026-12-06
+status: done
+updated: 2026-12-07
 ---
 
 # 手机远程审稿与 Agent 批注
