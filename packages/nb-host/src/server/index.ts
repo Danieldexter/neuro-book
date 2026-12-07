@@ -10,6 +10,8 @@ export type {ListenWithShiftOptions, ShiftedListen} from "./ports";
 export {claimStateRoot, defineClaimProfile, HELLO_TIMEOUT_MS, instanceAddress, queryInstance, sendRequest} from "./claim";
 export type {ClaimOptions, ClaimProfile, ClaimResult, InstanceInfo, InstanceKind, InstanceQuery, InstanceStatus, RequestResult, StateRootClaim} from "./claim";
 export type {HostRoute} from "../http/plugin";
+export {PUBLIC_RPC_PATH} from "./remote-access";
+export type {RemoteAccess} from "./remote-access";
 export type {DrainClock} from "../http/admission";
 export {startServerHost} from "./host";
 export type {FatalKind, ProcessEvents, ServerHost, ServerHostOptions} from "./host";

@@ -69,6 +69,8 @@ export interface DispatchOptions {
     readonly reportError: (error: unknown, context: RequestFailureContext) => void;
     /** 写请求的 `Origin` 是否允许：与 RPC 端口同一份判定，由宿主给。 */
     readonly allowOrigin: (origin: string) => boolean;
+    /** 仅给已验证身份的独立入口。普通本机入口始终核对回环主机。 */
+    readonly publicOrigin?: string;
 }
 
 /*
@@ -79,8 +81,8 @@ export interface DispatchOptions {
 /** 读请求放行任何来源（拿不到响应由浏览器的 CORS 保证）；其余方法带了 `Origin` 就要是允许的来源，`null` 不是。 */
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 
-function rejected(request: Request, url: URL, allowOrigin: (origin: string) => boolean): Response | null {
-    if (!LOOPBACK_URL_HOSTS.has(url.hostname)) return errorResponse(421, "misdirected-host", `不接受主机名 ${url.hostname} 的请求。`);
+function rejected(request: Request, url: URL, allowOrigin: (origin: string) => boolean, publicOrigin?: string): Response | null {
+    if (publicOrigin === undefined ? !LOOPBACK_URL_HOSTS.has(url.hostname) : url.origin !== publicOrigin) return errorResponse(421, "misdirected-host", `不接受主机名 ${url.hostname} 的请求。`);
     const origin = request.headers.get("origin");
     if (!SAFE_METHODS.has(request.method) && origin !== null && !allowOrigin(origin)) return errorResponse(403, "origin-not-allowed", `不接受来源 ${origin} 的写请求。`);
     return null;
@@ -93,7 +95,7 @@ export function createDispatcher(options: DispatchOptions): (request: Request) =
         // 不带 `Host`（HTTP/1.0）或 `Host` 为空时，Bun 给的 `request.url` 是相对地址：同样是不认识的主机名。
         if (!URL.canParse(request.url)) return errorResponse(421, "misdirected-host", "请求没有主机名。");
         const url = new URL(request.url);
-        const refused = rejected(request, url, options.allowOrigin);
+        const refused = rejected(request, url, options.allowOrigin, options.publicOrigin);
         if (refused !== null) return refused;
         let ticket: RequestTicket;
         try {

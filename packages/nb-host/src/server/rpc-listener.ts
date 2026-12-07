@@ -8,6 +8,8 @@
  */
 
 import type {RemoteRouter} from "@notnotype/nb-runtime/remote";
+import {systemClock} from "@notnotype/nb-runtime/lifecycle";
+import type {RuntimeClock} from "@notnotype/nb-runtime/lifecycle";
 
 import {createSocketLink, RPC_MAX_MESSAGE_BYTES, RPC_PATH} from "../shared/socket";
 import type {SocketLink} from "../shared/socket";
@@ -42,8 +44,45 @@ export interface RpcListener {
 /** 服务端用 WebSocket ping 发现失联客户端：空闲这么久且不回应即断开。 */
 const IDLE_TIMEOUT_SECONDS = 120;
 
-interface SocketData {
+export interface SocketData {
     link: SocketLink | null;
+    expiresAt?: number;
+    cancelExpiry?: () => void;
+}
+
+/** 两个入口接进同一个路由。远程身份的有效期也约束已经打开的套接字。 */
+export function rpcWebSocket(router: RemoteRouter, clock: RuntimeClock = systemClock): Bun.WebSocketHandler<SocketData> {
+    const expired = (socket: Bun.ServerWebSocket<SocketData>): boolean => {
+        if (socket.data.expiresAt === undefined || clock.now() < socket.data.expiresAt) return false;
+        socket.close(1008, "Session expired");
+        return true;
+    };
+    const watchExpiry = (socket: Bun.ServerWebSocket<SocketData>): void => {
+        const {expiresAt} = socket.data;
+        if (expiresAt === undefined || expired(socket)) return;
+        // 超过单个计时器范围的凭据分段等待，不能把截短的时限当成真实有效期。
+        socket.data.cancelExpiry = clock.schedule(() => watchExpiry(socket), Math.min(expiresAt - clock.now(), 2 ** 31 - 1));
+    };
+    return {
+        maxPayloadLength: RPC_MAX_MESSAGE_BYTES,
+        idleTimeout: IDLE_TIMEOUT_SECONDS,
+        sendPings: true,
+        perMessageDeflate: false,
+        open(socket) {
+            if (expired(socket)) return;
+            const link = createSocketLink({send: (text) => { if (!expired(socket)) socket.send(text); }, close: () => socket.close()});
+            socket.data.link = link;
+            router.accept(link);
+            watchExpiry(socket);
+        },
+        message(socket, message) {
+            if (!expired(socket)) socket.data.link?.receive(message);
+        },
+        close(socket) {
+            socket.data.cancelExpiry?.();
+            socket.data.link?.closed();
+        },
+    };
 }
 
 function rejection(status: number, code: string, message: string): Response {
@@ -76,20 +115,7 @@ export function startRpcListener(options: RpcListenerOptions): RpcListener {
             }
             return rejection(400, "upgrade-failed", "WebSocket 升级失败。");
         },
-        websocket: {
-            data: {} as SocketData,
-            maxPayloadLength: RPC_MAX_MESSAGE_BYTES,
-            idleTimeout: IDLE_TIMEOUT_SECONDS,
-            sendPings: true,
-            perMessageDeflate: false,
-            open: (socket) => {
-                const link = createSocketLink({send: (text) => void socket.send(text), close: () => socket.close()});
-                socket.data.link = link;
-                options.router.accept(link);
-            },
-            message: (socket, message) => socket.data.link?.receive(message),
-            close: (socket) => socket.data.link?.closed(),
-        },
+        websocket: rpcWebSocket(options.router),
         error: (error) => {
             options.reportError(error);
             return rejection(500, "internal-error", "处理 RPC 升级时出错。");

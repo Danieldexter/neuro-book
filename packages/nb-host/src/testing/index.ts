@@ -5,6 +5,7 @@
 
 export {helloFrame, openRawRpcSocket, upgradeStatus} from "./rpc-client";
 export type {RawRpcSocket} from "./rpc-client";
+export {requestHttp} from "./http-client";
 export {startTcpProxy} from "./tcp-proxy";
 export {startHttpProxy} from "./http-proxy";
 export type {HttpProxy, HttpProxyOptions, ProxiedRequest} from "./http-proxy";

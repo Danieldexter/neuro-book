@@ -15,6 +15,7 @@
 import {createHash} from "node:crypto";
 
 import type {HostRoute} from "@notnotype/nb-host/server";
+import {PUBLIC_RPC_PATH} from "@notnotype/nb-host/server";
 
 import {descriptorsOf, manifestOfInstalled} from "nbook/plugin-platform/backend/installed";
 import type {InstalledPlugin} from "nbook/plugin-platform/backend/installed";
@@ -68,16 +69,18 @@ export function browserBootstrap(builtin: ReadonlyArray<PluginDescriptor>, insta
     return {protocolVersion: BROWSER_PROTOCOL_VERSION, revision, plugins, catalogs, rpc: {port: rpc.port, path: rpc.path}};
 }
 
-export function createBrowserBootstrapRoute(builtin: ReadonlyArray<PluginDescriptor>, installed: ReadonlyArray<InstalledPlugin>, rpc: BrowserBootstrap["rpc"], projectTitle: (reference: string) => Promise<string | null>): HostRoute {
+export function createBrowserBootstrapRoute(builtin: ReadonlyArray<PluginDescriptor>, installed: ReadonlyArray<InstalledPlugin>, rpc: BrowserBootstrap["rpc"], projectTitle: (reference: string) => Promise<string | null>, remoteOrigin?: string): HostRoute {
     const body = browserBootstrap(builtin, installed, rpc);
     return {
         method: "GET",
         path: ROUTE_PATH,
         handle: async (request) => {
-            const reference = new URL(request.url).searchParams.get("project");
+            const url = new URL(request.url);
+            const reference = url.searchParams.get("project");
             const title = reference === null || reference === "" ? null : await projectTitle(reference);
             // 页面与服务端版本对齐依赖每次都取到当前集合，不能被浏览器或代理缓存。
-            return Response.json(title === null ? body : {...body, project: {title}}, {headers: {"cache-control": "no-store"}});
+            const endpoint = url.origin === remoteOrigin ? {port: 443, path: PUBLIC_RPC_PATH} : body.rpc;
+            return Response.json({...body, rpc: endpoint, ...(title === null ? {} : {project: {title}})}, {headers: {"cache-control": "no-store"}});
         },
     };
 }

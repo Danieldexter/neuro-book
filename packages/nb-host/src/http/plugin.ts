@@ -17,6 +17,10 @@ import type {HttpAdmission} from "./admission";
 import {createDispatcher, errorResponse, RouteTable, validateRouteContribution} from "./dispatch";
 import type {RequestFailureContext} from "./dispatch";
 import {openStaticFiles} from "./static";
+import {startRemoteListener} from "../server/remote-access";
+import type {RemoteAccess} from "../server/remote-access";
+import type {RemoteRouter} from "@notnotype/nb-runtime/remote";
+import type {RpcGateResult} from "../server/rpc-listener";
 
 /** 宿主自有接口：挂在 `/api/runtime/` 下，`path` 是去掉该前缀后的路径。只由装配方提供，插件用 `http.routes`。 */
 export interface HostRoute {
@@ -38,6 +42,7 @@ export interface HttpPluginOptions {
     readonly hostRoutes?: ReadonlyArray<HostRoute>;
     /** 写请求的 `Origin` 是否允许（与 RPC 端口同一份判定）。 */
     readonly allowOrigin: (origin: string) => boolean;
+    readonly remote?: {readonly access: RemoteAccess; readonly router: RemoteRouter; readonly admit: () => Promise<RpcGateResult>; readonly takeListener: (stop: () => Promise<void>) => void};
     /** `vite build` 的输出目录；缺少 `index.html` 时入口激活失败。null 时不提供页面。 */
     readonly staticRoot?: string | null;
 }
@@ -73,18 +78,26 @@ export function createHttpPlugin(options: HttpPluginOptions): PluginDefinition {
                 const hostRoutes = new Hono<{Bindings: HttpRouteEnv}>().onError(rethrowRouteError).get(HEALTH_PATH, (c) => c.json({status: "ok"}));
                 for (const route of extraRoutes) hostRoutes.get(route.path, (c) => route.handle(c.req.raw));
                 const staticFiles = options.staticRoot ? await openStaticFiles(options.staticRoot) : null;
+                const dispatchOptions = {admission: options.admission, routes, hostRoutes, staticFiles, reportError};
                 const server = Bun.serve({
                     hostname: options.host,
                     port: options.port,
                     // 关闭空闲超时：长请求与事件流由排空合同收口，不被 Bun 默认的 10 秒空闲断开。
                     idleTimeout: 0,
-                    fetch: createDispatcher({admission: options.admission, routes, hostRoutes, staticFiles, reportError, allowOrigin: options.allowOrigin}),
+                    fetch: createDispatcher({...dispatchOptions, allowOrigin: options.allowOrigin}),
                     error: (error) => {
                         reportError(error, {plugin: null, path: "", clientGone: false});
                         return errorResponse(500, "internal-error", "处理请求时出错。");
                     },
                 });
                 context.scope.register({kind: "http-listener", label: "server", value: server, release: (listener) => listener.stop(true)});
+                if (options.remote !== undefined) {
+                    const {access, router, admit} = options.remote;
+                    const dispatch = createDispatcher({...dispatchOptions, publicOrigin: access.origin, allowOrigin: (origin) => origin === access.origin});
+                    const remote = startRemoteListener(access, dispatch, router, admit);
+                    // 此监听上已有的 RPC 要留到所有插件都关闭之后，由宿主与本机 RPC 一起收回。
+                    options.remote.takeListener(() => remote.stop(true));
+                }
                 const url = server.url.href;
                 diagnostics.record({level: "info", event: "http.listening", message: "HTTP 已开始监听", data: {url}, source: {plugin: options.id}});
                 options.onListening(url);

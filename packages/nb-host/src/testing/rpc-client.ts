@@ -9,12 +9,13 @@ import {WIRE_PROTOCOL_VERSION} from "@notnotype/nb-runtime/remote";
 import type {BindRequest, InstanceDescriptor} from "@notnotype/nb-runtime/remote";
 
 /** 手写一次升级请求，返回响应的状态码；连接被拒时拒绝。 */
-export function upgradeStatus(port: number, options: {readonly path?: string; readonly origin?: string; readonly upgrade?: boolean} = {}): Promise<number> {
+export function upgradeStatus(port: number, options: {readonly path?: string; readonly host?: string; readonly origin?: string; readonly upgrade?: boolean; readonly headers?: Readonly<Record<string, string>>} = {}): Promise<number> {
     const {promise, resolve, reject} = Promise.withResolvers<number>();
     const socket = connect(port, "127.0.0.1");
-    const lines = [`GET ${options.path ?? "/"} HTTP/1.1`, `Host: 127.0.0.1:${String(port)}`];
+    const lines = [`GET ${options.path ?? "/"} HTTP/1.1`, `Host: ${options.host ?? `127.0.0.1:${String(port)}`}`];
     if (options.upgrade !== false) lines.push("Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13");
     if (options.origin !== undefined) lines.push(`Origin: ${options.origin}`);
+    for (const [name, value] of Object.entries(options.headers ?? {})) lines.push(`${name}: ${value}`);
     let head = "";
     socket.on("data", (chunk: Buffer) => {
         head += chunk.toString("latin1");
@@ -39,8 +40,8 @@ export interface RawRpcSocket {
     next(match: (frame: Record<string, unknown>) => boolean): Promise<Record<string, unknown>>;
 }
 
-export function openRawRpcSocket(url: string, origin?: string): RawRpcSocket {
-    const socket = new WebSocket(url, origin === undefined ? undefined : {headers: {Origin: origin}});
+export function openRawRpcSocket(url: string, origin?: string, headers: Readonly<Record<string, string>> = {}): RawRpcSocket {
+    const socket = new WebSocket(url, {headers: {...headers, ...(origin === undefined ? {} : {Origin: origin})}});
     const frames: Array<Record<string, unknown>> = [];
     const waiters = new Set<{readonly match: (frame: Record<string, unknown>) => boolean; readonly resolve: (frame: Record<string, unknown>) => void}>();
     const opened = Promise.withResolvers<void>();

@@ -9,8 +9,10 @@
 import {join, resolve} from "node:path";
 
 import {assertLoopbackHost, HostConfigError, parseAllowedOrigins} from "@notnotype/nb-host/server";
+import type {CloudflareConfig} from "./cloudflare-access";
 
 export interface ServerConfig {
+    readonly remote?: CloudflareConfig;
     readonly host: string;
     /** 0 表示由系统分配端口，实际地址见监听日志。 */
     readonly port: number;
@@ -31,7 +33,7 @@ export interface ServerConfig {
     readonly projects: {readonly graceMs: number; readonly startMs: number; readonly stopMs: number};
 }
 
-export type ServerConfigErrorCode = "unknown-argument" | "invalid-port" | "non-loopback-host" | "missing-state-root" | "invalid-origin" | "invalid-duration";
+export type ServerConfigErrorCode = "unknown-argument" | "invalid-port" | "non-loopback-host" | "missing-state-root" | "invalid-origin" | "invalid-duration" | "invalid-remote-access";
 
 export class ServerConfigError extends Error {
     readonly code: ServerConfigErrorCode;
@@ -76,7 +78,25 @@ export function readServerConfig(argv: readonly string[], env: Readonly<Record<s
         stopMs: parseDuration("NBOOK_PROJECT_STOP_MS", env.NBOOK_PROJECT_STOP_MS, PROJECT_LIMIT_DEFAULTS.stopMs),
     };
     const shiftPorts = isUnset(env.NBOOK_PORT) && isUnset(env.NBOOK_RPC_PORT);
-    return {host, port, stateRoot, logDirectory: join(stateRoot, "logs"), webRoot, stopStdin, rpcPort, shiftPorts, allowedOrigins, projects};
+    const remote = readRemoteAccess(env);
+    return {host, port, stateRoot, logDirectory: join(stateRoot, "logs"), webRoot, stopStdin, rpcPort, shiftPorts, allowedOrigins, projects, ...(remote === undefined ? {} : {remote})};
+}
+
+function readRemoteAccess(env: Readonly<Record<string, string | undefined>>): CloudflareConfig | undefined {
+    const origin = env.NBOOK_REMOTE_ORIGIN?.trim();
+    const team = env.NBOOK_REMOTE_TEAM?.trim();
+    const email = env.NBOOK_REMOTE_EMAIL?.trim().toLowerCase();
+    const audience = env.NBOOK_REMOTE_AUD?.trim();
+    if ([origin, team, email, audience, env.NBOOK_REMOTE_PORT].every((value) => value === undefined)) return undefined;
+    const url = origin && URL.canParse(origin) ? new URL(origin) : null;
+    if (url === null || url.origin !== origin || url.protocol !== "https:" || url.port || !url.hostname.includes(".")) {
+        throw new ServerConfigError("invalid-remote-access", "NBOOK_REMOTE_ORIGIN 需要完整的 HTTPS 来源，例如 https://book.example.com");
+    }
+    if (!team || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(team)) throw new ServerConfigError("invalid-remote-access", "NBOOK_REMOTE_TEAM 需要 Cloudflare Zero Trust 团队名");
+    if (!audience || !/^[0-9a-f]{64}$/iu.test(audience)) throw new ServerConfigError("invalid-remote-access", "NBOOK_REMOTE_AUD 需要这个 Access 应用的 64 位 AUD");
+    if (!email || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/u.test(email)) throw new ServerConfigError("invalid-remote-access", "NBOOK_REMOTE_EMAIL 需要唯一允许访问的邮箱");
+    const port = parsePort("NBOOK_REMOTE_PORT", env.NBOOK_REMOTE_PORT, 4220);
+    return {origin: url.origin, team, email, audience, port};
 }
 
 function parseDuration(name: string, value: string | undefined, fallback: number): number {

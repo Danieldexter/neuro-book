@@ -67,4 +67,25 @@ describe("后端启动参数", () => {
             expect(errorCode(() => readServerConfig([], {NBOOK_STATE_ROOT: "/data", NBOOK_ALLOWED_ORIGINS: origin}, "/work")), origin).toBe("invalid-origin");
         }
     });
+
+    it("完整配置才启用个人远程入口：来源、团队、应用和邮箱各自明确，本机监听不变", () => {
+        const config = readServerConfig([], {NBOOK_STATE_ROOT: "/data", NBOOK_REMOTE_ORIGIN: "https://desk.example.com", NBOOK_REMOTE_TEAM: "acme", NBOOK_REMOTE_AUD: "a".repeat(64), NBOOK_REMOTE_EMAIL: " Writer@Example.com "}, "/work");
+        expect(config.remote).toEqual({origin: "https://desk.example.com", team: "acme", audience: "a".repeat(64), email: "writer@example.com", port: 4220});
+        expect(config.host).toBe("127.0.0.1");
+        expect(config.allowedOrigins).toEqual([]);
+    });
+
+    it("远程配置缺项、非 HTTPS、非精确来源、无效身份或端口均在启动前失败", () => {
+        const env = {NBOOK_STATE_ROOT: "/data", NBOOK_REMOTE_ORIGIN: "https://desk.example.com", NBOOK_REMOTE_TEAM: "acme", NBOOK_REMOTE_AUD: "a".repeat(64), NBOOK_REMOTE_EMAIL: "writer@example.com"};
+        for (const name of ["NBOOK_REMOTE_ORIGIN", "NBOOK_REMOTE_TEAM", "NBOOK_REMOTE_AUD", "NBOOK_REMOTE_EMAIL"] as const) {
+            expect(errorCode(() => readServerConfig([], {...env, [name]: undefined}, "/work")), name).toBe("invalid-remote-access");
+        }
+        for (const origin of ["http://desk.example.com", "https://desk.example.com/", "https://desk.example.com/path", "https://user@desk.example.com", "https://desk.example.com:8443", "https://desk.example.com?x=1"]) {
+            expect(errorCode(() => readServerConfig([], {...env, NBOOK_REMOTE_ORIGIN: origin}, "/work")), origin).toBe("invalid-remote-access");
+        }
+        for (const [name, value] of [["NBOOK_REMOTE_TEAM", "https://acme.cloudflareaccess.com"], ["NBOOK_REMOTE_AUD", "wrong"], ["NBOOK_REMOTE_EMAIL", "writer@example.com,other@example.com"]] as const) {
+            expect(errorCode(() => readServerConfig([], {...env, [name]: value}, "/work"))).toBe("invalid-remote-access");
+        }
+        expect(errorCode(() => readServerConfig([], {...env, NBOOK_REMOTE_PORT: "65536"}, "/work"))).toBe("invalid-port");
+    });
 });

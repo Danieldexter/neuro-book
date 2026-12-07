@@ -22,12 +22,14 @@ import {waitUntil} from "@notnotype/neuro-book-test-support/wait";
 import {HTTP_ROUTES_POINT, rethrowRouteError} from "../shared/http-contracts";
 import type {HttpRouteEnv} from "../shared/http-contracts";
 import {ACME_CLAIM} from "../testing/acme";
-import {upgradeStatus} from "../testing/rpc-client";
+import {helloFrame, openRawRpcSocket, upgradeStatus} from "../testing/rpc-client";
+import {requestHttp} from "../testing/http-client";
 import {claimStateRoot, queryInstance} from "./claim";
 import type {StateRootClaim} from "./claim";
 import {loopbackOrigins} from "./loopback";
 import {ServerAssemblyError, startHostServer} from "./start";
 import type {HostPluginContext, HostServer, HostServerExtension, HostServerOptions} from "./start";
+import {PUBLIC_RPC_PATH} from "./remote-access";
 
 const PLATFORM: PluginPlatform = {engine: "acme", reservedPublishers: ["acme"]};
 type AcmeFields = typeof ACME_CLAIM.fields;
@@ -292,5 +294,76 @@ describe("Host 与 Origin（验收 17）", () => {
         const rpcPort = Number(new URL(server.rpcUrl).port);
         expect(await upgradeStatus(rpcPort, {origin: "http://evil.example"})).toBe(403);
         expect(await upgradeStatus(rpcPort, {origin: page})).toBe(101);
+    });
+});
+
+describe("个人远程入口的启动与停止", () => {
+    const origin = "https://desk.example.com";
+    const headers = {host: "desk.example.com"};
+    const access = (port: number) => ({origin, port, authenticate: async () => Date.now() + 60_000});
+    const reserve = () => Bun.serve({hostname: "127.0.0.1", port: 0, fetch: () => new Response(null)});
+
+    it("远程端口被占用时启动失败，已打开的本机 HTTP、RPC 与状态根认领全部收回", async () => {
+        const occupied = reserve();
+        const local = reserve();
+        const port = local.port!;
+        await local.stop(true);
+        try {
+            const {server, root} = await start({listen: {host: "127.0.0.1", port, rpcPort: 0, shiftPorts: false, allowedOrigins: []}, remoteAccess: access(occupied.port!)});
+            expect(await server.ready.catch((error: unknown) => error)).toMatchObject({name: "ServerStartupError", status: "failed"});
+            expect((await server.stopped).exitCode).toBe(1);
+            expect(await queryInstance(root, ACME_CLAIM)).toMatchObject({state: "none"});
+            await expect(requestHttp(`http://127.0.0.1:${String(port)}/api/runtime/health`)).rejects.toThrow();
+            await expect(upgradeStatus(Number(new URL(server.rpcUrl).port))).rejects.toThrow();
+        } finally {
+            await occupied.stop(true);
+        }
+    });
+
+    it("远程请求与本机请求等待同一份就绪，启动失败时得到 503，随后监听关闭", async () => {
+        const reservation = reserve();
+        const port = reservation.port!;
+        await reservation.stop(true);
+        const hold = Promise.withResolvers<void>();
+        const listening = Promise.withResolvers<string>();
+        const {server} = await start({remoteAccess: access(port), plugins: (context) => [...hostOnly(context), failingPlugin(hold.promise)], onListening: listening.resolve});
+        server.ready.catch(() => undefined);
+        await listening.promise;
+        const waiting = requestHttp(`http://127.0.0.1:${String(port)}/api/runtime/health`, {headers});
+        await waitUntil("远程请求进入宿主准入", () => server.activeRequests === 1);
+        hold.resolve();
+        expect((await waiting).status).toBe(503);
+        expect((await server.stopped).exitCode).toBe(1);
+        await expect(requestHttp(`http://127.0.0.1:${String(port)}/api/runtime/health`, {headers})).rejects.toThrow();
+    });
+
+    it("停止时拒绝新 HTTP 与升级，已有 RPC 保留到插件释放结束，停止完成后端口已关闭", async () => {
+        const reservation = reserve();
+        const port = reservation.port!;
+        await reservation.stop(true);
+        const releasing = Promise.withResolvers<void>();
+        const released = Promise.withResolvers<void>();
+        const teardown: PluginDefinition = {id: "acme.cleanup", entries: [defineEntry({id: "server", location: "server", dependencies: [{key: diagnosticsKey}], activate: (context) => {
+            context.scope.register({kind: "cleanup", label: "held cleanup", value: null, release: async () => { releasing.resolve(); await released.promise; }});
+            return {};
+        }})]};
+        const {server} = await start({remoteAccess: access(port), plugins: (context) => [...hostOnly(context), teardown]});
+        await server.ready;
+        const client = openRawRpcSocket(`ws://127.0.0.1:${String(port)}${PUBLIC_RPC_PATH}`, origin, headers);
+        await client.opened;
+        client.send(helloFrame({id: "remote-browser", kind: "browser", role: "client", project: null, client: "profile"}));
+        await client.next((frame) => frame.type === "welcome");
+        server.requestStop("test");
+        await releasing.promise;
+        try {
+            expect((await requestHttp(`http://127.0.0.1:${String(port)}/api/runtime/health`, {headers})).status).toBe(503);
+            expect(await upgradeStatus(port, {path: PUBLIC_RPC_PATH, host: "desk.example.com", origin})).toBe(503);
+            expect(client.socket.readyState).toBe(WebSocket.OPEN);
+        } finally {
+            released.resolve();
+        }
+        expect((await server.stopped).exitCode).toBe(0);
+        await client.closed;
+        await expect(requestHttp(`http://127.0.0.1:${String(port)}/api/runtime/health`, {headers})).rejects.toThrow();
     });
 });

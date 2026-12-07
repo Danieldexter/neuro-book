@@ -32,6 +32,7 @@ import type {FatalKind, ProcessEvents} from "./host";
 import {assertLoopbackHost, assertLoopbackOrigins, loopbackOrigins} from "./loopback";
 import {isAddressInUse, listenWithShift, PORT_SHIFT_ATTEMPTS} from "./ports";
 import {startRpcListener} from "./rpc-listener";
+import type {RemoteAccess} from "./remote-access";
 import type {RpcGateResult, RpcListener} from "./rpc-listener";
 
 export type ExitCode = 0 | 1;
@@ -98,6 +99,8 @@ export interface HostServerOptions<E extends TProperties> {
     /** 必填：漏传时内置插件的跨命名空间贡献被拒，界面少东西却没有类型错误。 */
     readonly platform: PluginPlatform;
     readonly listen: HostListen;
+    /** 可选的独立回环入口；只有身份验证通过的请求才能进入共享的 HTTP 与 RPC。 */
+    readonly remoteAccess?: RemoteAccess;
     /** 诊断出口的日志目录。 */
     readonly logDirectory: string;
     /**
@@ -287,6 +290,7 @@ export function startHostServer<E extends TProperties>(options: HostServerOption
     options.onRpcListening?.(rpc.url);
 
     const rpcInfo = {port: rpc.port, path: RPC_PATH};
+    let stopRemoteListener: (() => Promise<void>) | undefined;
     let hostPlugins: HostPluginContext["hostPlugins"];
     let plugins: ReadonlyArray<PluginDefinition>;
     let capabilities: ApplicationManifest["capabilities"];
@@ -305,6 +309,10 @@ export function startHostServer<E extends TProperties>(options: HostServerOption
                 },
                 allowOrigin,
                 hostRoutes: options.http.hostRoutes?.({store, rpc: rpcInfo}) ?? [],
+                ...(options.remoteAccess === undefined ? {} : {remote: {
+                    access: options.remoteAccess, router, admit: admitUpgrade,
+                    takeListener: (stop) => { stopRemoteListener = stop; },
+                }}),
                 staticRoot: options.http.staticRoot,
             }),
         };
@@ -428,6 +436,7 @@ export function startHostServer<E extends TProperties>(options: HostServerOption
         // 插件都已关闭：断开客户端链路，停止 RPC 监听。启动失败时同样走到这里。
         router.close();
         rpc.stop();
+        await stopRemoteListener?.();
         // 启动失败时内核先关闭、再给出启动结果，停止可能先于启动结果结束；两者都确定后再算退出码。
         const startup: StartupResult = await host.application.startup;
         const failures: unknown[] = [];

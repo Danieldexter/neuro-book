@@ -32,6 +32,7 @@ import {projectsKey} from "nbook/shared/projects";
 import {pluginVersionSatisfies} from "nbook/plugin-platform/shared/versions";
 
 import {createBrowserBootstrapRoute} from "./browser-bootstrap";
+import {createCloudflareAccess} from "./cloudflare-access";
 import type {ServerConfig} from "./config";
 import type {StateRootClaim} from "./instance";
 import {createPluginCatalogsRoute, createPluginFilesRoute} from "./plugin-files";
@@ -185,13 +186,14 @@ export function startServer(options: StartServerOptions): RunningServer {
         product: {name: NEUROBOOK_PROFILE.productName},
         platform: NEUROBOOK_PLATFORM,
         listen: {host: options.config.host, port: options.config.port, rpcPort: options.config.rpcPort, shiftPorts: options.config.shiftPorts, allowedOrigins: options.config.allowedOrigins},
+        ...(options.config.remote === undefined ? {} : {remoteAccess: createCloudflareAccess(options.config.remote)}),
         logDirectory: options.config.logDirectory,
         claim: options.claim,
         http: {
             id: HTTP_PLUGIN_ID,
             staticRoot: options.config.webRoot,
             hostRoutes: ({store, rpc}) => [
-                createBrowserBootstrapRoute(builtinManifest, installed, rpc, projectTitle),
+                createBrowserBootstrapRoute(builtinManifest, installed, rpc, projectTitle, options.config.remote?.origin),
                 createPluginFilesRoute(installed, (input) => store.record(input)),
                 createPluginCatalogsRoute(installed, (input) => store.record(input)),
                 createRunningWorkRoute(runningWorkOf(store), () => (projects === null ? Promise.resolve({items: [], failed: []}) : projects.work())),
