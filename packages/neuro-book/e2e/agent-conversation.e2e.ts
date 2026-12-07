@@ -162,7 +162,7 @@ test("选区批注：确认只加入草稿，多条可审阅移除、刷新恢�
     await expect(context).toContainText("手机先审阅再移除的一条");
     await context.getByRole("button", {name: "移除 project://正文/第三章.md 的批注", exact: true}).last().click();
     await expect(context).toContainText("1 条批注");
-    await page.getByRole("button", {name: "返回章节", exact: true}).click();
+    await page.getByRole("button", {name: /^(返回正文|返回章节)$/u}).click();
     await expect(page.locator("[data-side-panel]")).toHaveCount(0);
     await expect(prose).toBeInViewport();
     await expect(prose).toBeFocused();
@@ -196,7 +196,7 @@ test("选区批注：确认只加入草稿，多条可审阅移除、刷新恢�
     expect(JSON.stringify(sent.at(-1)?.messages)).not.toContain("保留人物的迟疑");
     expect(JSON.stringify(sent.at(-1)?.messages)).not.toContain("手机先审阅再移除的一条");
     await page.screenshot({path: testInfo.outputPath("comment-drafts-mobile-sent.png")});
-    await page.getByRole("button", {name: "返回章节", exact: true}).click();
+    await page.getByRole("button", {name: /^(返回正文|返回章节)$/u}).click();
     await expect(page.locator("[data-side-panel]")).toHaveCount(0);
     await expect(prose).toBeFocused();
     await expect.poll(() => readFile(join(projectDir, "正文/第三章.md"), "utf8")).toContain('body="补一笔雨声"');

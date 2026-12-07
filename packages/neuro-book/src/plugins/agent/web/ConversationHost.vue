@@ -60,6 +60,8 @@ const props = defineProps<{
     paint?: {readonly position: PaintPosition; readonly now: () => number; readonly record: (level: "info" | "warning", record: PaintRecord) => void} | null;
     /** 资源管理器的行拖到输入框上时拖影写的字；给了才收拖进来的引用。 */
     referenceLabel?: string | null;
+    /** 工作台已经安排显示这个视图；布局过渡未到位时不再打开第二层面板。 */
+    visible?: boolean;
     /** 窄屏面板退场后把焦点交回当前编辑器，由插件经编辑器公开命令完成。 */
     returnToEditor: () => void;
 }>();
@@ -193,7 +195,8 @@ defineExpose({
         if (rootRef.value?.canInsertIntoComposer() !== true) return false;
         const added = await props.host.addCommentDraft(comment);
         if (added) {
-            if (!composerVisible() && !reviewOpen.value) {
+            await nextTick();
+            if (props.visible !== true && !composerVisible() && !reviewOpen.value) {
                 reviewOpen.value = true;
             } else rootRef.value?.focusComposer();
         }

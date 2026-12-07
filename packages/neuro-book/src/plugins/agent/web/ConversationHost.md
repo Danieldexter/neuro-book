@@ -13,7 +13,7 @@
 
 ## 交互
 
-调用 `addCommentDraft` 只保存草稿。输入框不可接收时返回 false；成功后，输入框不在可见区域就打开全高面板，焦点进入原输入框。同一个视图实例来回移动，当前会话、补写文字与批注不切换。
+调用 `addCommentDraft` 只保存草稿。输入框不可接收时返回 false；成功后，工作台没有安排显示当前视图、输入框也不在可见区域时打开全高面板，焦点进入原输入框。同一个视图实例来回移动，当前会话、补写文字与批注不切换。
 
 “返回章节”和 Escape 关闭面板。面板完成退场后，调用 `returnToEditor` 把焦点交回当前编辑器。全高面板中的焦点与指针动作发出 `activate`，供插件维持当前对话位置。
 
@@ -41,6 +41,7 @@ interface ConversationHostProps {
     noNewSession?: boolean;
     paint?: {readonly position: PaintPosition; readonly now: () => number; readonly record: (level: "info" | "warning", record: PaintRecord) => void} | null;
     referenceLabel?: string | null;
+    visible?: boolean;
     returnToEditor: () => void;
 }
 

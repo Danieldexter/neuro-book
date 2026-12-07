@@ -37,7 +37,7 @@ import {useWindowFocus} from "./window-focus";
 const props = defineProps<{
     context: ViewContext;
     /** 交给 `ConversationHost` 的全部属性（不含 `head` 与 `titleAction`，这里给）。 */
-    conversation: Omit<InstanceType<typeof ConversationHost>["$props"], "head" | "titleAction">;
+    conversation: Omit<InstanceType<typeof ConversationHost>["$props"], "head" | "titleAction" | "visible">;
     host: SessionHost;
     /** 这个宿主的联系人打开流程（插件随宿主建一份：`focus-session` 与恢复也经它，盖层不随视图挂卸丢掉）。 */
     opener: ContactOpener;
@@ -228,7 +228,7 @@ defineExpose({
             <div class="relative flex h-full min-h-0 w-full flex-col">
                 <!-- 盖着时下面的对话不可用：焦点与读屏只到盖层（ConversationHost 有两个根，`inert` 透传不下去，包一层）。 -->
                 <div class="flex h-full min-h-0 w-full flex-col" :inert="cover !== null">
-                    <ConversationHost ref="conversationRef" v-bind="props.conversation" :head="head" :title-action="titleAction" no-new-session />
+                    <ConversationHost ref="conversationRef" v-bind="props.conversation" :head="head" :title-action="titleAction" :visible="props.context.visible.value" no-new-session />
                 </div>
                 <Transition name="contact-cover-fade">
                     <ContactCover v-if="cover !== null" :cover="cover" @add-provider="props.openModelSettings()" @retry="(key: string) => void model.retry(key)" @show-bots="() => void showList('bot')" />

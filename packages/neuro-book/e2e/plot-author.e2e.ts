@@ -13,6 +13,8 @@ import {expect, test} from "@playwright/test";
 import type {Locator, Page} from "@playwright/test";
 import {createTestTmpRoot} from "@notnotype/neuro-book-test-support/tmp";
 
+import {localModelSettings} from "nbook/plugins/agent/testing/endpoint";
+
 import {PACKAGE_ROOT, startProductServer} from "./fixtures";
 import type {ProductServer} from "./fixtures";
 import {selectTab} from "./support/entry-page";
@@ -32,6 +34,8 @@ test.beforeAll(async () => {
     const {projectId} = JSON.parse(stdout) as {projectId: string};
     await mkdir(join(stateRoot, "user"), {recursive: true});
     await writeFile(join(stateRoot, "projects.json"), JSON.stringify({schema: 1, projects: [{id: projectId, name: "book", path: projectDir}]}));
+    // 手机路径只加入批注草稿：配置模型以启用输入框，不发送消息，也不连接这个端点。
+    await writeFile(join(stateRoot, "settings.json"), JSON.stringify(localModelSettings("http://127.0.0.1:1")));
     server = await startProductServer(stateRoot);
 });
 
@@ -346,4 +350,66 @@ test("验收 6：390 与 600 像素宽时三张表与四个分页都没有横向
     await openEntry(page, "那几年哥哥是被软禁", ["人物", "星瑕"]);
     await selectTab(entryTab(page, "知识点"));
     await narrow(panel);
+});
+
+test("手机审稿：活动栏打开章节与伏笔，再回正文添加批注草稿", async ({page}, testInfo) => {
+    await page.setViewportSize({width: 390, height: 844});
+    await page.emulateMedia({reducedMotion: "no-preference"});
+    await open(page);
+    const files = page.locator('[data-tool-view="nbook.explorer"]');
+    await files.click();
+    const binder = page.locator('[data-explorer-row="project://manuscripts.binder"]');
+    await expect(binder).toBeInViewport({ratio: 1});
+    if (await binder.getAttribute("aria-expanded") !== "true") await binder.locator("[data-explorer-twisty]").click();
+    const firstChapter = page.locator('[data-explorer-row^="project://manuscripts.binder/00001-"]');
+    await firstChapter.click();
+    const prose = page.locator('[data-editor-group-active] [data-editor-prose]:visible');
+    await expect(prose.locator("p").first()).toBeInViewport({ratio: 1});
+    const firstText = await prose.innerText();
+    await files.click();
+    const secondChapter = page.locator('[data-explorer-row^="project://manuscripts.binder/00002-"]');
+    await expect(secondChapter).toBeInViewport({ratio: 1});
+    await secondChapter.click();
+    await expect(prose.locator("p").first()).toBeInViewport({ratio: 1});
+    await expect(prose).not.toHaveText(firstText);
+    const chapterTab = await page.locator('[data-editor-tab][aria-selected="true"]').getAttribute("data-editor-tab");
+    await page.screenshot({path: testInfo.outputPath("mobile-chapter.png")});
+
+    const agent = page.locator('[data-tool-view="nbook.agent.conversation"]');
+    await agent.click();
+    await expect(page.getByRole("textbox", {name: "消息输入框"})).toBeInViewport({ratio: 1});
+    await page.getByRole("button", {name: "返回正文", exact: true}).click();
+    await expect(prose).toBeFocused();
+    await agent.click();
+    await expect(page.getByRole("textbox", {name: "消息输入框"})).toBeInViewport({ratio: 1});
+    await agent.click();
+    await expect(prose).toBeFocused();
+
+    await plotEntry(page).click();
+    await expect(sidebar(page)).toBeInViewport({ratio: 1});
+    await sidebar(page).getByRole("button", {name: "伏笔账本", exact: true}).click();
+    const ledger = plotPage(page, "ledger");
+    await expect(ledger.locator("[data-ledger-row]").first()).toBeInViewport({ratio: 1});
+    expect(await horizontalScrolls(ledger)).toEqual([]);
+    await page.screenshot({path: testInfo.outputPath("mobile-ledger.png")});
+    await ledger.getByRole("button", {name: "星瑾不吃煎蛋", exact: true}).click();
+    await expect(entryPage(page)).toBeVisible();
+    await page.locator(`[data-editor-tab="${chapterTab}"]`).click();
+    await expect(prose.locator("p").first()).toBeInViewport({ratio: 1});
+
+    await prose.locator("p").first().click({position: {x: 2, y: 10}});
+    for (let index = 0; index < 6; index += 1) await page.keyboard.press("Shift+ArrowRight");
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString().trim().length ?? 0)).toBeGreaterThan(0);
+    await page.locator("[data-agent-comment]").click();
+    const card = page.locator('[data-anchored-popover][data-state="open"] [data-markdown-comment-layer]');
+    await card.locator("textarea").fill("保留这处伏笔，补清人物的反应");
+    await card.getByRole("button", {name: "加入对话", exact: true}).click();
+    await expect(card).toHaveCount(0);
+    const comments = page.locator("[data-composer-context]");
+    await expect(comments).toContainText("1 条批注");
+    await expect(comments).toBeInViewport({ratio: 1});
+    await page.screenshot({path: testInfo.outputPath("mobile-comment-draft.png")});
+    await page.getByRole("button", {name: /^(返回正文|返回章节)$/u}).click();
+    await expect(prose).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
