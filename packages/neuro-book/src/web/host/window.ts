@@ -381,7 +381,8 @@ export function createBrowserWindow(options: BrowserWindowOptions): BrowserWindo
                 throw new Error(startup.failures.map((failure) => `${failure.source}：${failure.error?.message ?? failure.reason}`).join("；") || `运行实例 ${startup.status}`);
             }
             readyNotifications = notifications;
-            setState({status: "ready", instanceId, root, connection: "online", project});
+            // 首次握手之后，插件和消息目录还要继续加载；期间可能已经断线或重连。
+            setState({status: "ready", instanceId, root, connection: link.connection.state(), project});
         } catch (error) {
             store.record({level: "error", event: "browser-host.startup.failed", message: "窗口运行实例启动失败", error});
             await host?.destroy();

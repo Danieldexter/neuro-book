@@ -19,7 +19,7 @@ import type {RuntimeClock} from "@notnotype/nb-runtime/lifecycle";
 import {ManualClock} from "@notnotype/nb-runtime/lifecycle/testing";
 import type {ActivationContext, PluginDefinition} from "@notnotype/nb-runtime/plugins";
 import type {RemoteResult} from "@notnotype/nb-runtime/remote";
-import {defineComponent, h} from "vue";
+import {defineComponent, h, ref} from "vue";
 import {createTestTmpRoot} from "@notnotype/neuro-book-test-support/tmp";
 import {waitUntil} from "@notnotype/neuro-book-test-support/wait";
 
@@ -35,13 +35,18 @@ import {killSpawnedProjects, observed, PROJECT_FIXTURE_ENTRY, trackedProjectOutp
 import {createRemoteProbePlugin, newRemoteProbeState} from "nbook/server/testing/test-plugins";
 import type {RemoteProbeState} from "nbook/server/testing/test-plugins";
 import {BROWSER_BOOTSTRAP_PATH, BROWSER_PROTOCOL_VERSION} from "nbook/shared/browser-bootstrap";
-import {clockKey, windowConnectionKey} from "nbook/shared/host";
-import type {WindowConnectionState} from "nbook/shared/host";
+import {clockKey, windowConnectionKey, windowNavigationKey} from "nbook/shared/host";
+import type {WindowConnection, WindowConnectionState} from "nbook/shared/host";
 import {windowProjectKey} from "nbook/shared/projects";
 import {windowLocale, windowTextKey} from "nbook/shared/window-text";
 import {commandServiceKey} from "nbook/plugins/commands/shared/contracts";
 import type {CommandService} from "nbook/plugins/commands/shared/contracts";
 import {localeSetting, settingsKey} from "nbook/plugins/settings/shared/contracts";
+import {projectsRemoteContract} from "nbook/plugins/projects/shared/contracts";
+import {createShelfPage, SHELF_REFRESH_MS} from "nbook/plugins/projects/web/shelf-page";
+import type {ShelfPage} from "nbook/plugins/projects/web/shelf-page";
+import {notificationsKey} from "nbook/plugins/workbench/shared/contracts";
+import {workbenchRootKey} from "nbook/plugins/workbench/web/contracts";
 import {PRODUCT_VERSION} from "nbook/shared/product";
 import type {WindowProject} from "nbook/shared/projects";
 import {projectProbeContract, remoteProbeContract, remoteProbeDescriptor} from "nbook/shared/testing/remote-probe-contract";
@@ -196,6 +201,8 @@ describe("窗口运行实例", () => {
         expect(result?.ok).toBe(true);
         await waitUntil("界面语言切到 en-US", () => browserWindow.text.port.locale.value === "en-US");
         expect(seen.locale?.value).toBe("en-US");
+        await seen.commands?.execute("nbook.settings.switch-locale", {locale: "zh-CN"});
+        await waitUntil("恢复初始界面语言", () => browserWindow.text.port.locale.value === "zh-CN");
         await browserWindow.stop();
         stub.stop();
     });
@@ -621,6 +628,68 @@ describe("窗口的远程服务链路（场景 6、8、9）", () => {
         expect(failureOf(browserWindow.state)).toEqual({status: "incompatible", reason: "wire 协议版本 1 与本端 2 不兼容"});
         stub.stop();
         await rejecting.stop(true);
+    });
+
+    it("启动握手后断线：工作台挂载时保持离线提示，书架在恢复连接后自动重取", async () => {
+        sequence += 1;
+        const directory = join(tmp, `startup-shelf-${String(sequence)}`);
+        await mkdir(directory);
+        const registered = await backend.projects.registry.register(directory);
+        if (!registered.ok) throw new Error(registered.reason);
+        const proxy = startTcpProxy({host: "127.0.0.1", port: rpcOf(backend).port});
+        const clock = new ManualClock();
+        const activated = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        let shelf: ShelfPage | null = null;
+        let connection: WindowConnection | null = null;
+        const id = "test.startup-shelf";
+        const descriptor: PluginDescriptor = {id, version: "1.0.0", locations: ["browser"]};
+        const definition: PluginDefinition = {id, entries: [{
+            id: "browser", location: "browser", activationEvents: ["onStartup"],
+            dependencies: [{key: workbenchRootKey}, {key: windowConnectionKey}, {key: clockKey}, {key: settingsKey}, {key: windowTextKey}, {key: windowNavigationKey}, {key: notificationsKey}],
+            activate: async (context) => {
+                connection = context.services.require(windowConnectionKey);
+                shelf = createShelfPage({
+                    remote: context.remote.use(projectsRemoteContract), clock: context.services.require(clockKey), text: context.services.require(windowTextKey).port,
+                    preferences: {view: ref("cards" as const), sort: ref("title" as const), setView: () => undefined, setSort: () => undefined},
+                    settings: context.services.require(settingsKey), navigation: context.services.require(windowNavigationKey), notifications: context.services.require(notificationsKey),
+                    cover: {upload: async () => ({ok: true}), remove: async () => ({ok: true})}, commands: {execute: async () => ({ok: true})}, report: () => undefined,
+                });
+                context.scope.register({kind: "shelf", label: "startup shelf", value: shelf, release: (page) => page.dispose()});
+                activated.resolve();
+                await release.promise;
+                return {};
+            },
+        }]};
+        const builtin = [...builtinBrowserPlugins, descriptor];
+        const stub = serveBootstrap(() => Response.json({protocolVersion: BROWSER_PROTOCOL_VERSION, rpc: {port: proxy.port, path: "/"}, revision: "r", catalogs: [], plugins: builtin.map(({id, version}) => ({id, version}))}));
+        const {browserWindow} = openWindow({url: stub.url, builtin, definitions: {...browserPluginDefinitions, [id]: definition}, clock});
+        const starting = browserWindow.start();
+        try {
+            await activated.promise;
+            expect(browserWindow.state.status).toBe("starting");
+            proxy.drop();
+            await waitUntil("启动中的插件观察到离线", () => connection?.state() === "offline");
+            release.resolve();
+            await starting;
+            expect(readyOf(browserWindow.state).connection).toBe("offline");
+            const page = await waitUntil("书架模型已创建", () => shelf);
+            page.setVisible(true);
+            await waitUntil("断线时书架显示取数失败", () => page.status.value === "error");
+            expect(page.error.value).toBe("书架没取到：服务端暂时不可用");
+            clock.advance(500);
+            await waitUntil("同一窗口重新连上", () => browserWindow.state.status === "ready" && browserWindow.state.connection === "online");
+            clock.advance(SHELF_REFRESH_MS);
+            await waitUntil("书架按已有刷新周期自动恢复", () => page.status.value === "ready");
+            expect(page.items.value.map((item) => item.id)).toContain(registered.project.id);
+        } finally {
+            release.resolve();
+            await starting;
+            await browserWindow.stop();
+            stub.stop();
+            proxy.stop();
+            await backend.projects.unregister(registered.project.id);
+        }
     });
 
     it("链路断开转离线、界面保留；退避重连回到在线，订阅收到 onResync 且之后的事件到达", async () => {
