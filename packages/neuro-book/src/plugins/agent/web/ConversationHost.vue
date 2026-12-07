@@ -146,11 +146,12 @@ const page = {
         return () => document.removeEventListener("visibilitychange", onChange);
     },
 };
+let restoring: Promise<void> | undefined;
 onMounted(() => {
     // 先挂上指标再借用：借用可能就地开始重新订阅（`reattach`），起点要被看到。
     if (props.paint) stopPaint = watchPaint({host: props.host, position: props.paint.position, now: props.paint.now, afterPaint, page, record: props.paint.record});
     giveBack = props.host.borrow();
-    void props.host.restore();
+    restoring = props.host.restore();
     stopTitlePress = props.head?.onTitlePress(() => {
         if (props.titleAction) props.titleAction();
         else sessionsOpen.value = !sessionsOpen.value;
@@ -192,6 +193,8 @@ defineExpose({
     /** 把引用插进输入框（“引用到对话”与拖入的引用）；输入框不在或只读时交回 false。 */
     insertIntoComposer: (text: string): boolean => rootRef.value?.insertIntoComposer(text) ?? false,
     async addCommentDraft(comment: AgentCommentDraft): Promise<boolean> {
+        await nextTick();
+        await restoring;
         if (rootRef.value?.canInsertIntoComposer() !== true) return false;
         const added = await props.host.addCommentDraft(comment);
         if (added) {

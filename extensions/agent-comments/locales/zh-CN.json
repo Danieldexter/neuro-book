@@ -1,0 +1,5 @@
+{
+  "manifest": {"displayName": "批注审阅", "description": "选取正文、收集批注，在同一对话跨设备审阅并发送给 Agent。"},
+  "views": {"review": {"title": "批注审阅"}},
+  "commands": {"add": {"title": "为选区添加批注"}, "open": {"title": "打开批注审阅"}}
+}

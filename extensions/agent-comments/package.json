@@ -1,0 +1,17 @@
+{
+  "publisher": "danieldexter",
+  "name": "agent-comments",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "engines": {"neurobook": "0.19.2"},
+  "l10n": {"source": "zh-CN"},
+  "scripts": {
+    "build": "NODE_ENV=production nbooke build --clean",
+    "typecheck": "vue-tsc --noEmit",
+    "package": "bun run build && python3 scripts/package.py"
+  },
+  "dependencies": {"typebox": "1.4.8", "vue": "^3.5.47"},
+  "devDependencies": {"@notnotype/nb-plugin-sdk": "0.19.2", "@types/node": "^22.0.0", "typescript": "~5.9.3", "vue-tsc": "^3.1.0"}
+}

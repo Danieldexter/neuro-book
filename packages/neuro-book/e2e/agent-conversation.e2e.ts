@@ -3,9 +3,9 @@
  * 等页面上可观察的变化，不按时长等待。
  */
 
-import {spawn} from "node:child_process";
+import {execFileSync, spawn} from "node:child_process";
 import {randomUUID} from "node:crypto";
-import {mkdir, readdir, readFile, rm, writeFile} from "node:fs/promises";
+import {copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 
 import {expect, test} from "@playwright/test";
@@ -62,6 +62,37 @@ test.afterAll(async () => {
     if (tmp !== "") await rm(tmp, {recursive: true, force: true});
 });
 
+let reviewServer = false;
+test.afterEach(async () => {
+    if (!reviewServer) return;
+    await server.stop();
+    server = await startProductServer(stateRoot);
+    reviewServer = false;
+});
+async function installReviewPlugin(stock?: string): Promise<void> {
+    const extension = join(PACKAGE_ROOT, "../../extensions/agent-comments");
+    await server.stop();
+    const state = await mkdtemp(join(tmp, "review-state-"));
+    for (const name of ["projects.json", "settings.json"]) await copyFile(join(stateRoot, name), join(state, name));
+    const cli = stock ? join(stock, "server/nbook.js") : join(PACKAGE_ROOT, "dist/server/nbook.js");
+    execFileSync("bun", ["run", "package"], {cwd: extension});
+    const unpacked = await mkdtemp(join(tmp, "review-plugin-"));
+    const manifest = JSON.parse(await readFile(join(extension, "package.json"), "utf8")) as {version: string};
+    execFileSync("python3", ["-m", "zipfile", "-e", join(extension, `release/nbook-agent-comments-${manifest.version}-dist.zip`), unpacked]);
+    execFileSync("bun", [cli, "--state-root", state, "plugin", "install", unpacked]);
+    reviewServer = true;
+    if (!stock) {
+        server = await startProductServer(state);
+        return;
+    }
+    const child = spawn("bun", [join(stock, "server/main.js"), "--stop-stdin"], {
+        cwd: stock, env: {...process.env, NBOOK_STATE_ROOT: state, NBOOK_WEB_ROOT: join(stock, "web"), NBOOK_PORT: "0", NBOOK_RPC_PORT: "0", NBOOK_TELEMETRY: "off", NBOOK_MODELS_CATALOG_URL: ""},
+    });
+    const handle = track(child);
+    const [, url] = await handle.waitFor(/Listening on (\S+)/u);
+    server = {...handle, url: url!, async stop() { child.stdin.end("stop\n"); return handle.exit; }};
+}
+
 const input = (page: Page) => page.getByRole("textbox", {name: "消息输入框"});
 
 /** 打开作品，经命令面板把对话带到前面。 */
@@ -101,7 +132,8 @@ const CONVERSATION_VIEW = "nbook.agent.conversation";
 const conversationHandle = (page: Page) => page.locator(`[data-panel-tab="view:${CONVERSATION_VIEW}"]`);
 const panelHeadOf = (page: Page, viewId: string) => page.locator(`[data-panel-head]:has([data-panel-tab="view:${viewId}"])`);
 
-test("选区批注：确认只加入草稿，多条可审阅移除、刷新恢复，发送后才运行", async ({page}, testInfo) => {
+test("选区批注：确认只加入草稿，多条可审阅移除、刷新恢复，发送后才运行", async ({page, browser}, testInfo) => {
+    await installReviewPlugin();
     const browserErrors: string[] = [];
     page.on("pageerror", (error) => browserErrors.push(error.message));
     page.on("console", (message) => {
@@ -201,7 +233,83 @@ test("选区批注：确认只加入草稿，多条可审阅移除、刷新恢�
     await expect(prose).toBeFocused();
     await expect.poll(() => readFile(join(projectDir, "正文/第三章.md"), "utf8")).toContain('body="补一笔雨声"');
     await testInfo.attach("comment-drafts-measure", {body: JSON.stringify({mobileMeasure, browserErrors}, null, 2), contentType: "application/json"});
-    expect(browserErrors).toEqual([]);
+    // 新的浏览器上下文有独立客户端身份。先让电脑打开同一会话，再在手机加批注。
+    const desktop = await browser.newPage({viewport: {width: 1600, height: 1000}});
+    try {
+        await openConversation(desktop);
+        await desktop.locator('[data-messages-open="sessions"]').click();
+        await desktop.locator("[data-messages-list-panel] [data-panel-row]").first().click();
+        await expect(desktop.getByText("批注已经处理。", {exact: true})).toBeVisible();
+        await add("换电脑还要改这一句");
+        await expect(context).toContainText("1 条批注");
+        expect(browserErrors).toEqual([]);
+        await page.close();
+        await desktop.getByRole("navigation", {name: "活动栏"}).getByRole("button", {name: "批注审阅", exact: true}).click();
+        await expect(desktop.locator("[data-review-plugin]")).toContainText("换电脑还要改这一句");
+        const other = desktop.locator("[data-composer-context]");
+        await other.getByRole("button", {name: "1 条批注"}).click();
+        await expect(other).toContainText("换电脑还要改这一句");
+        expect((await requests()).length).toBe(sent.length);
+        await script("已按跨端批注修改。");
+        await desktop.locator('[data-composer-action="send"]').click();
+        await expect(desktop.getByText("已按跨端批注修改。", {exact: true})).toBeVisible();
+        await desktop.reload();
+        await expect(desktop.getByText("已按跨端批注修改。", {exact: true})).toBeVisible();
+        await expect(other).toHaveCount(0);
+        expect(JSON.stringify((await requests()).at(-1)?.messages)).toContain("换电脑还要改这一句");
+    } finally {
+        await desktop.close();
+    }
+});
+
+test("独立批注插件：选区、跨设备审阅和显式发送", async ({page, browser}) => {
+    await installReviewPlugin(process.env.NBOOK_REVIEW_STOCK_PACKAGE);
+    await page.setViewportSize({width: 1500, height: 960});
+    await openConversation(page);
+    await script("对话已就绪。");
+    await send(page, "开始审阅");
+    await expect(page.getByText("对话已就绪。", {exact: true})).toBeVisible();
+    const baseline = (await requests()).length;
+    const folder = page.locator('[data-explorer-row="project://正文"]');
+    if (await folder.getAttribute("aria-expanded") !== "true") await folder.click();
+    await page.locator('[data-explorer-row="project://正文/第三章.md"]').dblclick();
+    const prose = page.locator("[data-editor-group-active] [data-editor-prose]:visible");
+    await page.setViewportSize({width: 390, height: 844});
+    await prose.locator("p").first().click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ArrowLeft");
+    for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
+    await page.getByRole("button", {name: "为选区添加批注", exact: true}).click();
+    const picker = page.getByRole("combobox").filter({visible: true}).last();
+    await picker.fill("插件里保存这条伏笔");
+    await picker.press("Enter");
+    const panel = page.locator("[data-review-plugin]");
+    await expect(panel).toContainText("插件里保存这条伏笔");
+    await expect(panel).toContainText("雨越下越大。");
+    await expect(panel.getByRole("button", {name: "发送给 Agent"})).toBeInViewport();
+    await expect.poll(() => readFile(join(projectDir, "正文/第三章.md"), "utf8")).toContain('body="插件里保存这条伏笔"');
+    const desktop = await browser.newPage({viewport: {width: 1500, height: 960}});
+    try {
+        await openConversation(desktop);
+        await desktop.locator('[data-messages-open="sessions"]').click();
+        await desktop.locator("[data-messages-list-panel] [data-panel-row]").first().click();
+        await expect(desktop.getByText("对话已就绪。", {exact: true})).toBeVisible();
+        await desktop.getByRole("navigation", {name: "活动栏"}).getByRole("button", {name: "批注审阅", exact: true}).click();
+        const review = desktop.locator("[data-review-plugin]");
+        await expect(review).toContainText("插件里保存这条伏笔");
+        expect((await requests()).length).toBe(baseline);
+        await review.getByRole("textbox", {name: "补充要求"}).fill("保留人物语气");
+        await script("已按插件批注修改。");
+        await review.getByRole("button", {name: "发送给 Agent"}).click();
+        await expect(review.getByRole("button", {name: "打开对话"})).toBeVisible();
+        await expect(panel).not.toContainText("插件里保存这条伏笔");
+        await review.getByRole("button", {name: "打开对话"}).click();
+        await expect(desktop.getByText("已按插件批注修改。", {exact: true})).toBeVisible();
+        const sent = await requests();
+        expect(sent.length).toBe(baseline + 1);
+        expect(JSON.stringify(sent.at(-1)?.messages)).toContain("保留人物语气");
+        expect(JSON.stringify(sent.at(-1)?.messages)).toContain("插件里保存这条伏笔");
+    } finally { await desktop.close(); }
 });
 
 // 覆盖 conversation.md 输出 2、3、44、57“展开”：旧的宽版（右栏拖到 600 像素以上两栏、列表栏常驻、可拖线收成头像列）已经没有，完整列表在右轨展开之后。

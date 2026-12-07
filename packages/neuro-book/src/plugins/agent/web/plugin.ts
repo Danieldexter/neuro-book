@@ -35,6 +35,9 @@ import type {ItemDeclaration} from "nbook/plugins/workbench/shared/items";
 import type {WrittenViewDeclaration} from "nbook/plugins/workbench/shared/views";
 import type {ItemImplementation, ViewContext, ViewImplementation} from "nbook/plugins/workbench/web/contracts";
 import {clockKey} from "nbook/shared/host";
+import {defineServiceKey} from "@notnotype/nb-runtime/services";
+import type {ReviewStorage} from "../../../../../../extensions/agent-comments/shared/storage";
+import {sameComment} from "../../../../../../extensions/agent-comments/shared/review";
 import {PROJECTS_DESK_POINT} from "nbook/plugins/projects/shared/contracts";
 import type {DeskImplementation} from "nbook/plugins/projects/web/desk";
 import {windowProjectKey} from "nbook/shared/projects";
@@ -160,6 +163,7 @@ const agentState = definePublicState(descriptor.id, {
     focusedProfile: {type: "string", unready: ""},
 });
 
+const reviewStorageKey = defineServiceKey<ReviewStorage>("danieldexter.agent-comments/drafts");
 const RecentSchema = Type.Object({id: Type.Union([Type.String(), Type.Null()])}, {additionalProperties: false});
 /** 按位置（视图、页面）分键；作品范围按作品分区，没有打开作品时放用户层（输出：当前会话）。 */
 const DRAFTS_RECORD = defineRecord({key: "agent.drafts", scope: "user", locality: "local", version: 1, keyed: true, schema: DraftsSchema});
@@ -188,7 +192,7 @@ export const agentBrowserPlugin: PluginDefinition = {
         activationEvents: ["onStartup"],
         receives: [STATUS_ITEMS_POINT, SESSION_OWNERS_POINT],
         provides: [stickerAllowlistUsageKey, approvalModeControlKey],
-        dependencies: [{key: diagnosticsKey}, {key: filesKey}, {key: commandServiceKey}, {key: windowProjectKey}, {key: settingsKey}, {key: storageKey}, {key: clockKey}, {key: quickPickKey}, {key: notificationsKey}, {key: markdownKey}, {key: windowTextKey, required: false}, {key: stickerPickerKey, required: false}],
+        dependencies: [{key: diagnosticsKey}, {key: filesKey}, {key: commandServiceKey}, {key: windowProjectKey}, {key: settingsKey}, {key: storageKey}, {key: reviewStorageKey, required: false}, {key: clockKey}, {key: quickPickKey}, {key: notificationsKey}, {key: markdownKey}, {key: windowTextKey, required: false}, {key: stickerPickerKey, required: false}],
         contributions: [
             {capability: WORKBENCH_VIEWS_POINT, id: CONVERSATION_VIEW, declaration: CONVERSATION_DECLARATION},
             {capability: EDITOR_PAGES_POINT, id: CONVERSATION_PAGE, declaration: PAGE_DECLARATION},
@@ -417,8 +421,14 @@ export const agentBrowserPlugin: PluginDefinition = {
             const composers = new Map<ConversationPosition, readonly ComposerHandle[]>();
             const composerAt = (position: ConversationPosition): ComposerHandle | undefined => composers.get(position)?.at(-1);
             let pendingReference: string | null = null;
-            const pendingComments: AgentCommentDraft[] = [];
-            let commentWrites = Promise.resolve();
+            type PendingComment = {comment: AgentCommentDraft; settle(added: boolean): void};
+            const pendingComments = new Set<PendingComment>();
+            context.signal.addEventListener("abort", () => {
+                for (const pending of pendingComments) pending.settle(false);
+                pendingComments.clear();
+            }, {once: true});
+            const shared = await context.services.resolve(reviewStorageKey);
+            const review = shared.status === "resolved" ? shared.instance : null;
             const commentNotInserted = (): CommandResult<null> => ({ok: false, code: "execution-error", reason: agentText("commentDrafts.notInserted")});
             /** 插不进时（输入框只读、被盖住或藏着）告诉用户：资源管理器的右键只把命令的失败记进诊断。 */
             const notInserted = (): CommandResult<null> => {
@@ -431,12 +441,11 @@ export const agentBrowserPlugin: PluginDefinition = {
                     pendingReference = null;
                     if (!handle.insertIntoComposer(pending)) notInserted();
                 }
-                for (const comment of pendingComments.splice(0)) {
-                    void handle.addCommentDraft(comment).then((added) => {
-                        if (!added) void notifications.notify({tone: "warning", message: agentText("commentDrafts.notInserted")});
-                    }).catch((error: unknown) => {
+                for (const pending of pendingComments) {
+                    pendingComments.delete(pending);
+                    void handle.addCommentDraft(pending.comment).then(pending.settle, error => {
                         report("comment-draft-add-failed", String(error));
-                        void notifications.notify({tone: "warning", message: agentText("commentDrafts.notInserted")});
+                        pending.settle(false);
                     });
                 }
             };
@@ -583,27 +592,54 @@ export const agentBrowserPlugin: PluginDefinition = {
                         },
                     },
                     commentDrafts: {
-                        read: async (session) => {
-                            await commentWrites;
-                            const opened = await storage.open(DRAFTS_RECORD, "drafts");
-                            if (!opened.ok) throw new Error("Comment drafts are unavailable");
-                            const snapshot = await opened.handle.read();
-                            if (snapshot.status !== "ok") return [];
-                            return commentDraftsOf(snapshot.value, session ?? emptyDraftKey(position), clock.now());
+                        read: async session => {
+                            const key = session ?? emptyDraftKey(position);
+                            const target = session ?? `new.${position}`;
+                            const legacy = await storage.open(DRAFTS_RECORD, "drafts");
+                            if (!legacy.ok) throw new Error(legacy.detail);
+                            const snapshot = await legacy.handle.read();
+                            if (snapshot.status !== "ok" && snapshot.status !== "missing") throw new Error(snapshot.detail);
+                            const old = snapshot.status === "ok" ? commentDraftsOf(snapshot.value, key, clock.now()) : [];
+                            if (!review) return old;
+                            if (old.length) {
+                                await review.importLocal(target, old);
+                                const cleared = await legacy.handle.update(value => {
+                                    const current = value ?? NO_DRAFTS;
+                                    const keep = commentDraftsOf(current, key, clock.now()).filter(item => !old.some(saved => sameComment(saved, item)));
+                                    return withCommentDrafts(current, key, keep, clock.now());
+                                });
+                                if (!cleared.ok) throw new Error(cleared.detail);
+                            }
+                            return review.read(target);
                         },
-                        write: (session, comments) => {
-                            // 同一窗口的追加、移除与发送清空按用户操作的先后写，慢写不能把发过的批注放回草稿。
-                            commentWrites = commentWrites.then(async () => {
-                                const opened = await storage.open(DRAFTS_RECORD, "drafts");
-                                if (!opened.ok) throw new Error("Comment drafts are unavailable");
-                                const saved = await opened.handle.update((value) => withCommentDrafts(value ?? NO_DRAFTS, session ?? emptyDraftKey(position), comments, clock.now()));
-                                if (!saved.ok) throw new Error("Comment draft update failed");
-                            }).catch((error: unknown) => {
-                                report("comment-draft-save-failed", String(error));
-                                void notifications.notify({tone: "warning", message: agentText("commentDrafts.saveFailed")});
+                        update: async (session, change) => {
+                            if (review) return review.update(session ?? `new.${position}`, change);
+                            const key = session ?? emptyDraftKey(position);
+                            const legacy = await storage.open(DRAFTS_RECORD, "drafts");
+                            if (!legacy.ok) throw new Error(legacy.detail);
+                            const saved = await legacy.handle.update(value => {
+                                const current = value ?? NO_DRAFTS;
+                                return withCommentDrafts(current, key, change(commentDraftsOf(current, key, clock.now())), clock.now());
                             });
-                            return commentWrites;
+                            if (!saved.ok) throw new Error(saved.detail);
+                            return commentDraftsOf(saved.value, key, clock.now());
                         },
+                        ...(review && {
+                            move: async (session, destination, comments) => {
+                                const key = session ?? `new.${position}`;
+                                const batch = {id: crypto.randomUUID(), source: "move" as const, target: destination, text: "", comments: [...comments]};
+                                await review.claim(key, batch);
+                                await review.importLocal(destination, comments);
+                                await review.finish(key, batch.id, false);
+                            },
+                            claim: (session, batch) => review.claim(session ?? `new.${position}`, batch),
+                            finish: (session, id, restore) => review.finish(session ?? `new.${position}`, id, restore),
+                            watch: (session, accept) => review.watch(session ?? `new.${position}`, accept, error => {
+                                if (context.signal.aborted) return;
+                                report("comment-draft-sync-failed", String(error));
+                                void notifications.notify({tone: "warning", message: agentText("commentDrafts.saveFailed")});
+                            }),
+                        }),
                     },
                     warnCost: () => settings.get(agentSettings.settings.warnCost),
                     resumeMode: () => settings.get(agentSettings.settings.resumeMode),
@@ -1120,15 +1156,15 @@ export const agentBrowserPlugin: PluginDefinition = {
                     const comment = args as AgentCommentDraft;
                     const position = conversationFocus.current.value;
                     if (position === null || composerAt(position) === undefined) {
-                        pendingComments.push(comment);
-                        if (!(await revealMessages())) {
-                            const index = pendingComments.indexOf(comment);
-                            if (index !== -1) pendingComments.splice(index, 1);
-                            return commentNotInserted();
-                        }
-                        const shown = composerAt("view");
-                        if (shown !== undefined) insertPending(shown);
-                        return done;
+                        const {promise, resolve} = Promise.withResolvers<boolean>();
+                        const pending = {comment, settle: resolve};
+                        pendingComments.add(pending);
+                        try {
+                            if (!(await revealMessages())) return commentNotInserted();
+                            const shown = composerAt("view");
+                            if (shown !== undefined) insertPending(shown);
+                            return await promise ? done : commentNotInserted();
+                        } finally { pendingComments.delete(pending); }
                     }
                     if (position === "view" && !(await revealMessages())) return commentNotInserted();
                     if (position === "page" && !(await commands.execute(OPEN_PAGE_COMMAND, {id: CONVERSATION_PAGE})).ok) return commentNotInserted();

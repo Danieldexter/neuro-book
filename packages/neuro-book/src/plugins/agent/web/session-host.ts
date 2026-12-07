@@ -31,6 +31,8 @@ import {ownerRootAddress} from "../shared/owner-roots";
 import type {OwnerRoots} from "../shared/owner-roots";
 import {MAIN_PROFILE} from "../shared/contracts";
 import type {AgentCommentDraft} from "../shared/contracts";
+import {addComments, formatComment as commentText, takeComments} from "../../../../../../extensions/agent-comments/shared/review";
+import type {Change, Delivery} from "../../../../../../extensions/agent-comments/shared/review";
 import {AGENT_MODES_EXTENSION, MODE_SWITCH_KIND} from "../shared/permissions";
 import type {AgentMode, ModeSwitchRequest, Rule} from "../shared/permissions";
 import {rulesToRemember} from "./permission-rules";
@@ -74,6 +76,7 @@ type PendingSend = {
     readonly typed?: string | null;
     restore(): void;
     restoreDetached?(): void;
+    accepted?(): void;
 };
 
 const REJECT_KEYS = {
@@ -230,7 +233,14 @@ export interface SessionHostDeps {
     /** 按会话的草稿；写是尽力而为，丢了只是少一份没发的字。 */
     readonly drafts: {read(session: string): Promise<string | null>; write(session: string, text: string): void; emptyKey?: string};
     /** null 是这个对话位置还没建会话的草稿。 */
-    readonly commentDrafts?: {read(session: string | null): Promise<readonly AgentCommentDraft[]>; write(session: string | null, comments: readonly AgentCommentDraft[]): void | Promise<void>};
+    readonly commentDrafts?: {
+        read(session: string | null): Promise<readonly AgentCommentDraft[]>;
+        update(session: string | null, change: Change): Promise<readonly AgentCommentDraft[]>;
+        move?(session: string | null, destination: string, comments: readonly AgentCommentDraft[]): Promise<void>;
+        claim?(session: string | null, batch: Delivery): Promise<readonly AgentCommentDraft[]>;
+        finish?(session: string | null, id: string, restore: boolean): Promise<readonly AgentCommentDraft[]>;
+        watch?(session: string | null, accept: (items: readonly AgentCommentDraft[]) => void): Promise<() => void>;
+    };
     readonly warnCost: () => number;
     /** 有留着的话时继续怎么发（conversation.md 输出 47）；点继续时现读。 */
     readonly resumeMode: () => "merge" | "keep" | "followups";
@@ -571,22 +581,40 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
     const commentsBySession = new Map<string | null, readonly AgentCommentDraft[]>();
     const commentLoads = new Map<string | null, Promise<void>>();
     const commentsOf = (): readonly AgentCommentDraft[] => commentsBySession.get(sessionId.value) ?? [];
-    const writeComments = (id: string | null, comments: readonly AgentCommentDraft[]): void | Promise<void> => {
+    const acceptComments = (id: string | null, comments: readonly AgentCommentDraft[]): void => {
         commentsBySession.set(id, comments);
         bump();
-        return deps.commentDrafts?.write(id, comments);
     };
+    const commentFailure = (error: unknown): void => {
+        notice = agentText("commentDrafts.saveFailed");
+        deps.report("conversation-comment-draft-failed", String(error));
+        bump();
+    };
+    async function changeComments(id: string | null, change: Change): Promise<void> {
+        try {
+            const seen = commentsBySession.get(id);
+            const saved = deps.commentDrafts ? await deps.commentDrafts.update(id, change) : change(seen ?? []);
+            // 订阅已先到时以它为准，旧的写应答不能盖过另一台设备的新快照。
+            if (commentsBySession.get(id) === seen || !deps.commentDrafts?.watch) acceptComments(id, saved);
+        } catch (error) { commentFailure(error); throw error; }
+    }
+    const stopCommentWatch = watch(sessionId, (id, _, cleanup) => {
+        if (!deps.commentDrafts?.watch) return;
+        let watching = true;
+        let release: (() => void) | undefined;
+        cleanup(() => { watching = false; release?.(); });
+        void deps.commentDrafts.watch(id, items => { if (watching) acceptComments(id, items); }).then(stop => {
+            if (watching) release = stop;
+            else stop();
+        }).catch(error => { if (watching) commentFailure(error); });
+    }, {flush: "sync", immediate: true});
     const loadComments = (id: string | null): Promise<void> => {
-        if (commentsBySession.has(id)) return Promise.resolve();
         const pending = commentLoads.get(id);
-        if (pending !== undefined) return pending;
-        const reading = (deps.commentDrafts?.read(id) ?? Promise.resolve([])).then((comments) => {
-            if (!commentsBySession.has(id)) commentsBySession.set(id, comments);
-            bump();
-        }).catch((error: unknown) => {
-            deps.report("conversation-comment-draft-failed", String(error));
-            throw error;
-        }).finally(() => commentLoads.delete(id));
+        if (pending) return pending;
+        const seen = commentsBySession.get(id);
+        const reading = (deps.commentDrafts?.read(id) ?? Promise.resolve(seen ?? [])).then(items => {
+            if (commentsBySession.get(id) === seen) acceptComments(id, items);
+        }).catch(error => { commentFailure(error); throw error; }).finally(() => commentLoads.delete(id));
         commentLoads.set(id, reading);
         return reading;
     };
@@ -595,13 +623,9 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         flushDraft();
         await loadComments(id);
         if (sessionId.value !== id || disposed) return false;
-        const comments = commentsOf();
-        const existing = comments.find((item) => item.id === comment.id);
-        if (existing === undefined) await writeComments(id, [...comments, comment]);
-        else if (existing.address !== comment.address || existing.quote !== comment.quote || existing.body !== comment.body) await writeComments(id, comments.map((item) => item.id === comment.id ? comment : item));
+        await changeComments(id, current => addComments(current, [comment]));
         return true;
     }
-    const commentText = (comment: AgentCommentDraft): string => `文件：${comment.address}\n原文：\n${comment.quote}\n批注：\n${comment.body}`;
 
     async function readChunks(fetch: (index: number) => Promise<{ok: true; value: {text: string; last: boolean}} | {ok: false; code: string}>): Promise<string | null> {
         let text = "";
@@ -1231,8 +1255,14 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
             if (draftText !== "") noteDraft(draftText);
         }
         if (unboundComments.length > 0) {
-            writeComments(id, unboundComments);
-            writeComments(null, []);
+            try {
+                if (deps.commentDrafts?.move) await deps.commentDrafts.move(null, id, unboundComments);
+                else {
+                    await changeComments(id, items => addComments(items, unboundComments, false));
+                    await changeComments(null, items => takeComments(items, unboundComments));
+                }
+            } catch (error) { commentFailure(error); }
+            if (target !== current) return;
         }
         void loadComments(id).catch(() => undefined);
         shownSeq.value = 0;
@@ -1457,6 +1487,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
 
     /** 发送结果未知：消息标出来，可以重发或移除，重发带上原来的附件。明确被拒：撤掉，文字与附件放回输入框，说明原因。 */
     function settleSend(target: Current, optimisticId: string, sent: PendingSend, result: {ok: boolean; code?: string; value?: {readonly value?: {readonly placement?: string}}}): void {
+        if (result.ok) sent.accepted?.();
         if (current !== target) {
             if (!result.ok && !UNKNOWN_OUTCOME.has(result.code ?? "")) sent.restoreDetached?.();
             return;
@@ -1489,24 +1520,51 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         const sentText = [...comments.map(commentText), text].filter((part) => part.trim() !== "").join("\n\n");
         notice = null;
         setDraft("");
-        if (comments.length > 0) writeComments(draftSession, []);
+        const port = deps.commentDrafts;
+        const batch: Delivery | null = comments.length && port?.claim && port.finish
+            ? {id: commandId(), source: "composer", target: draftSession ?? "", text: sentText, comments: [...comments]} : null;
+        const finish = async (restore: boolean, destination = draftSession) => {
+            if (!comments.length) return;
+            if (restore && (destination !== draftSession || !batch)) {
+                await changeComments(destination, items => addComments(items, comments, false));
+            }
+            if (batch && port?.finish) {
+                await port.finish(draftSession, batch.id, restore && destination === draftSession);
+            }
+        };
+        if (comments.length > 0) {
+            try {
+                if (batch && port?.claim) {
+                    const seen = commentsBySession.get(draftSession);
+                    const remaining = await port.claim(draftSession, batch);
+                    if (commentsBySession.get(draftSession) === seen) acceptComments(draftSession, remaining);
+                } else await changeComments(draftSession, items => takeComments(items, comments));
+            } catch (error) {
+                commentFailure(error);
+                if (sessionId.value === draftSession && !draftText) setDraft(text);
+                return;
+            }
+            if (sessionId.value !== draftSession || disposed) {
+                await finish(true);
+                return;
+            }
+        }
         bump();
         if (current === null && (await createOnce()) === null) {
             if (sessionId.value === draftSession) setDraft(text);
-            writeComments(draftSession, comments);
+            await finish(true);
             bump();
             return;
         }
         const target = current!;
         const taken = takeAttachments(text);
         const attachments = taken.attachments;
-        const restoreDetached = (): void => {
-            if (comments.length > 0) writeComments(target.id, [...comments, ...(commentsBySession.get(target.id) ?? []).filter((item) => !comments.some((sent) => sent.id === item.id))]);
-        };
+        const accepted = () => { void finish(false).catch(commentFailure); };
+        const restoreDetached = () => { void finish(true, target.id).catch(commentFailure); };
         const restore = (): void => { taken.restore(); restoreDetached(); };
         const input = attachments.length === 0 ? {text: sentText} : {text: sentText, attachments: [...attachments]};
         if (delivery === "prompt" && target.transcript.queue().some((item) => item.state === "held")) {
-            await continueRun(target, {text: sentText, draftText: text, attachments, restore, restoreDetached});
+            await continueRun(target, {text: sentText, draftText: text, attachments, restore, restoreDetached, accepted});
             return;
         }
         // 有归属的会话（bot 档）一律走 `send`：运行中带投递方式，有挂着的同步事项时一并以拒绝结算（`enqueue` 不收 `settlePending`）。
@@ -1515,15 +1573,16 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
             ...(settleCount(target) > 0 ? {settlePending: "deny" as const} : {}),
         };
         if (delivery === "prompt" || ownedSend !== null) {
-            const id = commandId();
+            const id = batch?.id ?? commandId();
             const optimisticId = `optimistic-${id}`;
             target.transcript.addOptimistic({id: optimisticId, commandId: id, text: sentText, timestamp: deps.now()});
             bump();
-            const sent: PendingSend = {commandId: id, input, restore, restoreDetached, typed: text, ...ownedSend};
+            const sent: PendingSend = {commandId: id, input, restore, restoreDetached, accepted, typed: text, ...ownedSend};
             settleSend(target, optimisticId, sent, await remote.send({sessionId: target.id, commandId: id, input, ...ownedSend}));
             return;
         }
         const queued = await remote.enqueue({sessionId: target.id, commandId: commandId(), input, mode: delivery});
+        if (queued.ok) accepted();
         if (!queued.ok && !UNKNOWN_OUTCOME.has(queued.code) && current === target) {
             setDraft(text);
             restore();
@@ -1541,7 +1600,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
      * 合并：用户留着的话（与写的字）合成一条走 `send{replaces}`；空着继续且用户留着的不到两条时走 `resume{keep}`；中断的运行先 `start`
      * 接着跑，再在这次运行里发。保留与按排队顺序：`resume{mode}`，写了字时 `send{release: mode}`。
      */
-    async function continueRun(target: Current, typed: {readonly text: string; readonly draftText?: string; readonly attachments: readonly UploadedAttachment[]; restore(): void; restoreDetached?(): void} | null): Promise<void> {
+    async function continueRun(target: Current, typed: {readonly text: string; readonly draftText?: string; readonly attachments: readonly UploadedAttachment[]; restore(): void; restoreDetached?(): void; accepted?(): void} | null): Promise<void> {
         if (continuing) {
             if (typed !== null) {
                 setDraft(typed.draftText ?? typed.text);
@@ -1576,7 +1635,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
                 const optimisticId = `optimistic-${id}`;
                 target.transcript.addOptimistic({id: optimisticId, commandId: id, text: input.text, timestamp: deps.now()});
                 bump();
-                const sent: PendingSend = {commandId: id, input, release: mode, typed: typed!.draftText ?? typed!.text, restore: typed!.restore, restoreDetached: typed?.restoreDetached};
+                const sent: PendingSend = {commandId: id, input, release: mode, typed: typed!.draftText ?? typed!.text, restore: typed!.restore, restoreDetached: typed?.restoreDetached, accepted: typed?.accepted};
                 settleSend(target, optimisticId, sent, await remote.send({sessionId: target.id, commandId: id, input, release: mode}));
                 return;
             }
@@ -1610,7 +1669,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
     }
 
     /** 合并的一条：用户留着的话（与写的字）合成；空着继续、用户留着的不到两条时只放行。`input-stale` 时按新的快照重新合成、再发一次。 */
-    async function sendMerged(target: Current, typed: {readonly text: string; readonly draftText?: string; readonly attachments: readonly UploadedAttachment[]; restore(): void; restoreDetached?(): void} | null, input: {readonly text: string; readonly attachments?: readonly UploadedAttachment[]} | null): Promise<void> {
+    async function sendMerged(target: Current, typed: {readonly text: string; readonly draftText?: string; readonly attachments: readonly UploadedAttachment[]; restore(): void; restoreDetached?(): void; accepted?(): void} | null, input: {readonly text: string; readonly attachments?: readonly UploadedAttachment[]} | null): Promise<void> {
         for (let attempt = 0; attempt < 2; attempt += 1) {
             const userHeld = target.transcript.queue().filter((item) => item.state === "held" && item.by === undefined);
             if (typed === null && userHeld.length < 2) {
@@ -1626,7 +1685,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
             const optimisticId = `optimistic-${id}`;
             target.transcript.addOptimistic({id: optimisticId, commandId: id, text: merged.input.text, timestamp: deps.now()});
             bump();
-            const sent: PendingSend = {commandId: id, input: merged.input, ...(merged.replaces.length === 0 ? {} : {replaces: merged.replaces}), typed: typed?.draftText ?? typed?.text ?? null, restore: typed?.restore ?? (() => undefined), restoreDetached: typed?.restoreDetached};
+            const sent: PendingSend = {commandId: id, input: merged.input, ...(merged.replaces.length === 0 ? {} : {replaces: merged.replaces}), typed: typed?.draftText ?? typed?.text ?? null, restore: typed?.restore ?? (() => undefined), restoreDetached: typed?.restoreDetached, accepted: typed?.accepted};
             const result = await remote.send({sessionId: target.id, commandId: id, input: merged.input, ...(sent.replaces === undefined ? {} : {replaces: sent.replaces})});
             // 留着的话在读到之后被改过或取消了：撤掉这条，按新的快照再合成一次（不重做 `start`）。
             if (!result.ok && result.code === "input-stale" && attempt === 0) {
@@ -1978,7 +2037,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
                 noteDraft(action.text);
                 return;
             case "composer.contextRemoved":
-                writeComments(sessionId.value, commentsOf().filter((item) => item.id !== action.id));
+                await changeComments(sessionId.value, items => items.filter(item => item.id !== action.id));
                 return;
             // 第一屏的开场指令：换掉输入框里的文字，与在输入框里打的字一样存成草稿（conversation.md 输出 41）。
             case "composer.fill":
@@ -2464,6 +2523,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         dispose() {
             flushDraft();
             disposed = true;
+            stopCommentWatch();
             stopWatchingModels();
             stopWatchingSeen();
             generation += 1;

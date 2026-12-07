@@ -196,7 +196,7 @@ describe("选区批注草稿", () => {
         const requestsBefore = endpoint.requests.length;
         const w = await world();
         const stored = new Map<string | null, readonly typeof comment[]>();
-        const commentDrafts: NonNullable<SessionHostDeps["commentDrafts"]> = {read: async (id) => stored.get(id) ?? [], write: (id, items) => { stored.set(id, items); }};
+        const commentDrafts: NonNullable<SessionHostDeps["commentDrafts"]> = {read: async (id) => stored.get(id) ?? [], update: async (id, change) => { const items = change(stored.get(id) ?? []); stored.set(id, items); return items; }};
         const h = await harness(w, {commentDrafts});
         await h.host.create(PROFILE);
         const a = h.host.sessionId.value!;
@@ -209,7 +209,7 @@ describe("选区批注草稿", () => {
         await restored.host.open(a);
         await until("恢复批注", () => restored.ctx().composer.context?.items.length === 1);
         restored.host.act({type: "composer.contextRemoved", id: comment.id});
-        expect(restored.ctx().composer.context).toBeUndefined();
+        await until("移除已保存", () => restored.ctx().composer.context === undefined);
         expect(stored.get(a)).toEqual([]);
         expect(endpoint.requests).toHaveLength(requestsBefore);
     });
@@ -236,7 +236,7 @@ describe("选区批注草稿", () => {
         const comments = new Map<string | null, readonly typeof comment[]>();
         const deps: Partial<SessionHostDeps> = {
             drafts: {emptyKey: "new:book:view", read: async (id) => texts.get(id) ?? null, write: (id, text) => { texts.set(id, text); }},
-            commentDrafts: {read: async (id) => comments.get(id) ?? [], write: (id, items) => { comments.set(id, items); }},
+            commentDrafts: {read: async (id) => comments.get(id) ?? [], update: async (id, change) => { const items = change(comments.get(id) ?? []); comments.set(id, items); return items; }},
         };
         const h = await harness(w, deps);
         h.host.act({type: "composer.draftChanged", text: "保留原来的语气"});

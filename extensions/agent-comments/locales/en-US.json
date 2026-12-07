@@ -1,0 +1,5 @@
+{
+  "manifest": {"displayName": "Review comments", "description": "Collect comments on selected passages, review them across devices, and send them to an Agent conversation."},
+  "views": {"review": {"title": "Review comments"}},
+  "commands": {"add": {"title": "Comment on selection"}, "open": {"title": "Open review comments"}}
+}
