@@ -126,7 +126,9 @@ export const markdownEditingActions: Readonly<Record<string, EditingAction>> = {
             const body = text(args).trim();
             if (body === "") return false;
             const before = editor.state.doc;
-            return editor.chain().focus().addComment(body).run() && editor.state.doc !== before;
+            // 宿主在保存后还要确认下一步时保留卡片的焦点；普通正文批注照常回到编辑器。
+            const chain = editor.chain();
+            return (args.focus === false ? chain : chain.focus()).addComment(body).run() && editor.state.doc !== before;
         },
         enabled: canComment,
     },

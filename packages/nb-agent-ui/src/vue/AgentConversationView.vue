@@ -472,7 +472,7 @@ function insertIntoComposer(text: string): boolean {
     return composerRef.value?.insert(text) ?? false;
 }
 
-defineExpose({focusComposer, scrollToLatest, insertIntoComposer});
+defineExpose({focusComposer, scrollToLatest, insertIntoComposer, canInsertIntoComposer: (): boolean => !waitingForUser.value && composerRef.value?.canInsert() === true});
 </script>
 
 <template>

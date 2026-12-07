@@ -11,6 +11,8 @@ import type {SessionHold} from "@notnotype/nb-harness/kit/sessions";
 
 import type {Text} from "@notnotype/nb-ui/text";
 import type {Component} from "vue";
+import {Type} from "typebox";
+import type {Static} from "typebox";
 
 import type {AgentProfileDeclaration, AgentToolDeclaration} from "./points";
 
@@ -43,6 +45,15 @@ export type ProfileStatus = "ok" | "unavailable" | "error";
 /** Profile 目录的一项（contributions.md 输出 7）。 */
 /** 主创：用户新建会话时默认用的 Profile（docs/specs/agent/builtin-profiles.md）。 */
 export const MAIN_PROFILE = "nbook.agent.main";
+/** 只追加当前对话的草稿；不发送消息，也不启动运行。id 由正文批注入口生成，重试沿用。 */
+export const ADD_COMMENT_DRAFT_COMMAND = "nbook.agent.add-comment-draft";
+export const AgentCommentDraftSchema = Type.Object({
+    id: Type.String({minLength: 1}),
+    address: Type.String({minLength: 1}),
+    quote: Type.String({minLength: 1}),
+    body: Type.String({minLength: 1}),
+}, {additionalProperties: false});
+export type AgentCommentDraft = Static<typeof AgentCommentDraftSchema>;
 /** 给前台会话生成标题和说明的 Profile；不给人选。 */
 export const SESSION_TITLE_PROFILE = "nbook.agent.session-title";
 /** 临时帮手：别的 Agent 派出来做一件事的子代理（builtin-profiles.md 输出 14）。 */

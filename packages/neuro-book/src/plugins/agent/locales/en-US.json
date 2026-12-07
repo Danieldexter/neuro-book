@@ -530,6 +530,9 @@
         "open-requests": {
             "title": "View model requests"
         },
+        "add-comment-draft": {
+            "title": "Add comment to conversation"
+        },
         "reference-files": {
             "title": "Reference in conversation"
         }
@@ -940,6 +943,14 @@
             "ended": "Already ended",
             "gone": "No longer exists"
         }
+    },
+    "commentDrafts": {
+        "count_one": "{{count}} comment",
+        "count_other": "{{count}} comments",
+        "reviewTitle": "Comment draft",
+        "returnToChapter": "Return to chapter",
+        "notInserted": "The comment is saved in the document but could not be added to the conversation. Open an editable conversation and try again.",
+        "saveFailed": "The comments in the input box could not be saved as a draft. Send or copy them before leaving."
     },
     "reference": {
         "otherProject": "This file belongs to another work. Open it in that work's window.",

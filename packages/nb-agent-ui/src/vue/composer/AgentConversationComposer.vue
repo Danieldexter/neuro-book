@@ -18,6 +18,7 @@ import AgentModelPicker from "./AgentModelPicker.vue";
 import AgentRoleModelPicker from "./AgentRoleModelPicker.vue";
 import AgentQueuedMessages from "./AgentQueuedMessages.vue";
 import AgentNoticeCard from "./AgentNoticeCard.vue";
+import AgentComposerContext from "./AgentComposerContext.vue";
 import {useAgentRenderers, useAgentText} from "../host";
 import {useEditorHandle} from "./use-editor-handle";
 import {tokenAction, type ViewAction} from "../view-action";
@@ -196,15 +197,16 @@ const deliveries = computed(() => ({steer: props.ctx.interaction.canSteer, follo
 
 /** 按当前文字算出一次发送的结果；按钮按回车的规则发，所以 mod 为假。 */
 function resolve(mod: boolean) {
-    return resolveSubmission({text: currentText.value, mod, running: running.value, commands: commandNames.value, deliveries: deliveries.value});
+    return resolveSubmission({text: currentText.value, mod, running: running.value, commands: commandNames.value, deliveries: deliveries.value, hasContext: (composer.value.context?.items.length ?? 0) > 0});
 }
 
-const showStop = computed(() => running.value && currentText.value.trim() === "" && props.ctx.interaction.canStop);
+const empty = computed(() => currentText.value.trim() === "" && (composer.value.context?.items.length ?? 0) === 0);
+const showStop = computed(() => running.value && empty.value && props.ctx.interaction.canStop);
 // 运行中两种投递都不允许时能写不能发；登记的命令不受限制，所以按算出的结果判断，不只看开关。
 /** 宿主正在继续：只挡发送，不让编辑器只读（输出 50 只要求发送键与“继续”不可用）。 */
 const continuing = computed(() => props.ctx.interaction.continuing === true);
 const sendDisabled = computed(() => readonly.value || continuing.value || blockedReason.value !== null || (resolve(false) === null && !resuming.value));
-const showResume = computed(() => resuming.value && currentText.value.trim() === "");
+const showResume = computed(() => resuming.value && empty.value);
 
 const sendTitle = computed(() => {
     if (showStop.value) {
@@ -381,7 +383,7 @@ const acceptImages = acceptFiles;
 // ─── 单行版式 ───────────────────────────────────────────────────────────
 
 /** 单行版式没有附件条的位置：宿主收附件时退回两层。 */
-const inline = computed(() => props.layout === "inline" && !acceptFiles.value);
+const inline = computed(() => props.layout === "inline" && !acceptFiles.value && (composer.value.context?.items.length ?? 0) === 0);
 /** 上下文大小只在单行版式里画（两层版式的宿主由状态栏显示用量）；不知道窗口或还没有用量时不画。 */
 const contextMeter = computed(() => {
     const {contextTokens, contextLimit} = props.ctx.usage;
@@ -481,6 +483,7 @@ onBeforeUnmount(() => {
 onBeforeUnmount(dropPendingFocus);
 
 defineExpose({
+    canInsert: (): boolean => props.ctx.availability.status === "loading" || !readonly.value,
     focus(): void {
         if (readonly.value) {
             if (!focusWhenWritable) {
@@ -536,6 +539,7 @@ defineExpose({
             />
         </p>
         <div ref="frameRef" class="acv-composer__frame" :class="{'is-readonly': readonly, 'is-inline': inline}" :data-composer-layout="inline ? 'inline' : 'stacked'">
+            <AgentComposerContext v-if="composer.context !== undefined && composer.context.items.length > 0" :context="composer.context" @remove="(id) => { emit('action', {type: 'composer.contextRemoved', id}); withEditor((editor) => editor.focus('keep')); }" />
             <div v-if="inline && leadingButtons.length > 0" class="acv-composer__leading">
                 <IconButton
                     v-for="button in leadingButtons"

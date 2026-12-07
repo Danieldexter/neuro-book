@@ -23,7 +23,11 @@ function fixture(options: {readonly?: boolean; linkActive?: boolean; bold?: bool
         matches: () => false,
         has: () => false,
         run: (action, args) => runs.push(["run", action, args]),
-        execute: (command) => runs.push(["execute", command]),
+        execute: async (command) => {
+            runs.push(["execute", command]);
+            return {ok: true, value: null};
+        },
+        save: async () => true,
         contributed: () => (options.contributed === true ? [[entry]] : []),
         runContributed: (point, id) => runs.push(["contributed", point, id]),
         toolbarVisible: ref(true),

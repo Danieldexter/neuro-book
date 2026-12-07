@@ -25,12 +25,14 @@ export function createLabEditorMenus(area: EditorArea, text: TextPort, options: 
         },
         has: () => false,
         run: (action, args) => void editing()?.run(action, args),
-        execute: (command, args) => {
+        execute: async (command, args) => {
             if (command === "nbook.edit.undo") area.activeHandle.value?.undo?.();
             if (command === "nbook.edit.redo") area.activeHandle.value?.redo?.();
             // Ctrl 点作品里的链接（markdown-editing.md 输出 53）：真实的命令服务把它交给编辑器区，夹具直接调。
             if (command === "nbook.editor.open" && typeof args?.address === "string") area.open(args.address, {mode: "permanent"});
+            return {ok: true, value: null};
         },
+        save: async (address) => (await area.documents.coordinator.save([address])).every((item) => item.ok),
         contributed: () => [],
         runContributed: () => undefined,
         toolbarVisible: ref(true),

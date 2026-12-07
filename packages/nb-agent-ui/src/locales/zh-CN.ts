@@ -167,6 +167,7 @@ export default {
         hideJson: "收起 JSON",
     },
     composer: {
+        removeContext: "移除 {{name}} 的批注",
         label: "消息输入框",
         placeholder: "输入消息，回车发送",
         placeholderRunning: "回车补充说明，Ctrl+回车排队",

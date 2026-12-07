@@ -27,7 +27,7 @@ import {defineServiceKey} from "@notnotype/nb-runtime/services";
 import type {ServiceKey} from "@notnotype/nb-runtime/services";
 
 import {MENU_BUTTON, MENU_EXTENSIONS, menuItemValidator, menuLocation} from "nbook/plugins/commands/shared/contracts";
-import type {MenuEntry, MenuItemDeclaration} from "nbook/plugins/commands/shared/contracts";
+import type {CommandResult, MenuEntry, MenuItemDeclaration} from "nbook/plugins/commands/shared/contracts";
 import {conventionCompleter} from "nbook/shared/convention-keys";
 import {TextSchema} from "nbook/shared/text";
 import type {DisplayLocale, DisplayText, LocalizedText} from "nbook/shared/localized-text";
@@ -188,7 +188,9 @@ export interface EditorMenus {
     /** 经命令服务执行编辑动作。 */
     run(action: EditingActionId, args?: Readonly<Record<string, unknown>>): void;
     /** 执行不在目录表里的命令（撤销、重做、链接）。 */
-    execute(command: string, args?: Readonly<Record<string, unknown>>): void;
+    execute(command: string, args?: Readonly<Record<string, unknown>>): Promise<CommandResult<unknown>>;
+    /** 结算并保存指定的已打开文件；失败保留编辑器自己的冲突与抢救提示。 */
+    save(address: string): Promise<boolean>;
     /** 位置上此刻显示的贡献项，按节分好。 */
     contributed(point: string): ReadonlyArray<ReadonlyArray<MenuEntry>>;
     /** 点了贡献项：执行时按活动标签给 `{address}`。 */

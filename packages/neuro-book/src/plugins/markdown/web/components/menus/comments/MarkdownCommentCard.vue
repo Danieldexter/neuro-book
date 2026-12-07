@@ -26,6 +26,8 @@ const props = defineProps<{
     total: number;
     mode: "view" | "write";
     readonly: boolean;
+    /** 宿主正在保存：保留输入焦点，暂不接受新的意见与重复确认。 */
+    pending?: boolean;
     /**
      * 摆在浮层里还是页边里，缺省浮层。页边里没有底行：编辑、删除按钮在当前、悬停或有焦点时显现在右上角，意见第一行给它们留着位置（不压到字）；
      * 意见的行数由宿主的 CSS 变量 `--markdown-comment-lines` 限；点不是展开的卡片发 `select`。
@@ -85,6 +87,7 @@ watch(draft, (text) => emit("update:draft", text));
 
 /** 空的是取消，不是删除（输出 29）。 */
 function save(): void {
+    if (props.pending === true) return;
     const text = draft.value.trim();
     if (text === "") emit("cancel");
     else emit("submit", text);
@@ -182,12 +185,12 @@ function onKeydown(event: KeyboardEvent): void {
             </div>
         </template>
         <template v-else>
-            <Textarea v-model="draft" variant="bare" autosize :max-rows="12" :rows="1" class="markdown-comment-card__field" :aria-label="props.labels.body" />
+            <Textarea v-model="draft" variant="bare" autosize :max-rows="12" :rows="1" class="markdown-comment-card__field" :aria-label="props.labels.body" :readonly="props.pending === true" />
             <div class="markdown-comment-card__footer">
                 <div class="markdown-comment-card__controls">
                     <span class="flex-1" />
                     <IconButton size="xs" icon-class="i-lucide-x" :title="props.labels.cancel" :aria-label="props.labels.cancel" @click="emit('cancel')" />
-                    <IconButton size="xs" icon-class="i-lucide-check" :title="props.labels.save" :aria-label="props.labels.save" @click="save" />
+                    <IconButton size="xs" :icon-class="props.pending ? 'i-lucide-loader-circle animate-spin' : 'i-lucide-check'" :title="props.labels.save" :aria-label="props.labels.save" :aria-busy="props.pending === true" :disabled="props.pending === true" @click="save" />
                 </div>
             </div>
         </template>

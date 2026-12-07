@@ -1099,7 +1099,10 @@ describe("链接与图片的宿主（markdown-editing.md 输出 53、55、58）"
         const wrapMenus = (menus: EditorMenus): EditorMenus => ({
             ...menus,
             notify: (key, params) => notices.push({key, ...(params === undefined ? {} : {params})}),
-            execute: (command, args) => executed.push({command, ...(args === undefined ? {} : {args})}),
+            execute: async (command, args) => {
+                executed.push({command, ...(args === undefined ? {} : {args})});
+                return {ok: true, value: null};
+            },
         });
         return {notices, executed, wrapMenus};
     }

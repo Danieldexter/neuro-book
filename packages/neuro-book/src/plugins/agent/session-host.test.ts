@@ -167,6 +167,88 @@ const until = <T>(what: string, check: () => T | Promise<T>) => waitUntil(what, 
 const idle = (h: Harness) => until("运行结束", () => h.ctx().run.status === "idle");
 const approvals = (ctx: AgentConversationContext) => ctx.pendingInputs.filter((item): item is PendingApprovalView => item.kind === "approval");
 
+describe("选区批注草稿", () => {
+    const comment = {id: "comment-a", address: "project://chapters/第一章.md", quote: "天色将晚。", body: "加一点环境描写。"};
+
+    test("空对话可累积批注，同一个 id 重试不重复；确认不运行，发送时两条与补写要求合为一条", async () => {
+        const requestsBefore = endpoint.requests.length;
+        const h = await harness(await world());
+        expect(await h.host.addCommentDraft(comment)).toBe(true);
+        expect(await h.host.addCommentDraft(comment)).toBe(true);
+        expect(await h.host.addCommentDraft({...comment, id: "comment-b", quote: "她推开门。", body: "保留悬念。"})).toBe(true);
+        expect(h.ctx().composer.context?.items).toHaveLength(2);
+        expect(h.ctx().session).toBeNull();
+        expect(endpoint.requests).toHaveLength(requestsBefore);
+        endpoint.script("改好了。");
+        h.host.act({type: "composer.submit", text: "不要改人物语气", delivery: "prompt"});
+        await until("完成批注", () => assistants(h.ctx().messages).at(-1)?.text === "改好了。");
+        await idle(h);
+        const users = h.ctx().messages.filter((message) => message.kind === "user");
+        expect(users).toHaveLength(1);
+        const sent = users[0]!.blocks.filter((block) => block.kind === "text").map((block) => block.text).join("");
+        expect(sent).toContain("文件：project://chapters/第一章.md\n原文：\n天色将晚。\n批注：\n加一点环境描写。");
+        expect(sent).toContain("原文：\n她推开门。\n批注：\n保留悬念。");
+        expect(sent).toEndWith("不要改人物语气");
+        expect(h.ctx().composer.context).toBeUndefined();
+    });
+
+    test("批注随会话恢复与移除，打开别的会话时不带过去", async () => {
+        const requestsBefore = endpoint.requests.length;
+        const w = await world();
+        const stored = new Map<string | null, readonly typeof comment[]>();
+        const commentDrafts: NonNullable<SessionHostDeps["commentDrafts"]> = {read: async (id) => stored.get(id) ?? [], write: (id, items) => { stored.set(id, items); }};
+        const h = await harness(w, {commentDrafts});
+        await h.host.create(PROFILE);
+        const a = h.host.sessionId.value!;
+        await h.host.addCommentDraft(comment);
+        await h.host.create(PROFILE);
+        expect(h.ctx().composer.context).toBeUndefined();
+        await h.host.open(a);
+        expect(h.ctx().composer.context?.items).toHaveLength(1);
+        const restored = await harness(w, {commentDrafts});
+        await restored.host.open(a);
+        await until("恢复批注", () => restored.ctx().composer.context?.items.length === 1);
+        restored.host.act({type: "composer.contextRemoved", id: comment.id});
+        expect(restored.ctx().composer.context).toBeUndefined();
+        expect(stored.get(a)).toEqual([]);
+        expect(endpoint.requests).toHaveLength(requestsBefore);
+    });
+
+    test("发送被明确拒绝时，原批注和补写文字分别恢复，可再次审阅发送", async () => {
+        const w = await world();
+        const base = await harness(w);
+        const rejecting = new Proxy(base.client, {get(target, key, receiver) {
+            return key === "send" ? async () => ({ok: false, code: "input-rejected"}) : Reflect.get(target, key, receiver);
+        }}) as SessionsClient;
+        const h = await started(w, {remote: rejecting});
+        await h.host.addCommentDraft(comment);
+        h.host.act({type: "composer.submit", text: "更简洁", delivery: "prompt"});
+        await until("恢复拒收", () => h.ctx().composer.notice !== undefined);
+        expect(h.ctx().composer.context?.items).toHaveLength(1);
+        expect(h.ctx().composer.context?.items[0]?.text).toContain("加一点环境描写。");
+        expect(h.ctx().composer.draft.text).toBe("更简洁");
+        expect(h.ctx().messages).toEqual([]);
+    });
+
+    test("还没建会话时，补写文字与批注一起恢复", async () => {
+        const w = await world();
+        const texts = new Map<string, string>();
+        const comments = new Map<string | null, readonly typeof comment[]>();
+        const deps: Partial<SessionHostDeps> = {
+            drafts: {emptyKey: "new:book:view", read: async (id) => texts.get(id) ?? null, write: (id, text) => { texts.set(id, text); }},
+            commentDrafts: {read: async (id) => comments.get(id) ?? [], write: (id, items) => { comments.set(id, items); }},
+        };
+        const h = await harness(w, deps);
+        h.host.act({type: "composer.draftChanged", text: "保留原来的语气"});
+        await h.host.addCommentDraft(comment);
+        const restored = await harness(w, deps);
+        await restored.host.restore();
+        expect(restored.ctx().composer.draft.text).toBe("保留原来的语气");
+        expect(restored.ctx().composer.context?.items).toHaveLength(1);
+        expect(restored.ctx().session).toBeNull();
+    });
+});
+
 async function started(w: AgentWorld, overrides: Partial<SessionHostDeps> = {}): Promise<Harness> {
     const h = await harness(w, overrides);
     expect(await h.host.create(PROFILE)).not.toBeNull();

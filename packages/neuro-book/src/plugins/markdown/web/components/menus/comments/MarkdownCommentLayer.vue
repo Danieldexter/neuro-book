@@ -9,6 +9,8 @@ import type {Transaction} from "@tiptap/pm/state";
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from "vue";
 
 import type {EditorEditing, EditorMenus} from "nbook/plugins/editor/shared/contracts";
+import {ADD_COMMENT_DRAFT_COMMAND} from "nbook/plugins/agent/shared/contracts";
+import type {AgentCommentDraft} from "nbook/plugins/agent/shared/contracts";
 
 import {blockAnchor, commentLineAnchor, selectionAnchor} from "../selection-anchor";
 import MarkdownCommentCard from "./MarkdownCommentCard.vue";
@@ -30,8 +32,11 @@ const props = withDefaults(defineProps<{
     marginDrawn: boolean;
     /** 按住 Ctrl 悬停出来的卡片：指针离开批注文字、又没进卡片多久（毫秒）收起；测试传小值，不用假计时器。 */
     closeDelay?: number;
+    base?: () => string | null;
 }>(), {closeDelay: 250});
 const emit = defineEmits<{(event: "writing", writing: boolean): void}>();
+let agentDraft: {comment: AgentCommentDraft; saved: CommentRef | null} | null = null;
+const submitting = ref(false);
 
 /** 每次选区或文档变化加一：列表与光标处的批注都是现算的，不缓存（缓存会让卡片上的序号对着旧文档）。 */
 const tick = ref(0);
@@ -98,7 +103,7 @@ const labels = computed<CommentCardLabels>(() => ({
     next: props.menus.label("commentNext"),
     edit: props.menus.label("commentEdit"),
     remove: props.menus.label("commentRemove"),
-    save: props.menus.label("commentSave"),
+    save: props.menus.label(writing.value !== null && agentDraft !== null ? "agentCommentSave" : "commentSave"),
     cancel: props.menus.label("commentCancel"),
     body: props.menus.label("commentBody"),
 }));
@@ -508,9 +513,13 @@ onBeforeUnmount(() => {
 });
 
 /** 在选区上加批注：卡片开着时原选区仍画成选中（同输出 9）。 */
-function beginAdd(): void {
+function beginAdd(forAgent = false): void {
     const editor = props.editor;
     if (editor === null || props.readonly || !props.editing.enabled("comment")) return;
+    const address = props.base?.() ?? null;
+    if (forAgent && address === null) return;
+    const {from, to} = editor.state.selection;
+    agentDraft = forAgent ? {comment: {id: crypto.randomUUID(), address: address!, quote: editor.state.doc.textBetween(from, to, "\n\n", " "), body: ""}, saved: null} : null;
     closeView(false);
     holdSelection(editor);
     session += 1;
@@ -523,6 +532,7 @@ function beginAddBlock(pos: number): void {
     const editor = props.editor;
     const node = editor === null ? null : editor.state.doc.nodeAt(pos);
     if (editor === null || node === null || props.readonly || !props.editing.enabled("comment-block", {pos})) return;
+    agentDraft = null;
     closeView(false);
     holdBlock(editor, pos);
     session += 1;
@@ -537,6 +547,7 @@ function beginAddBlock(pos: number): void {
 function beginEdit(info: CommentInfo, at: number, back: ViewTarget | null = null): void {
     const editor = props.editor;
     if (editor === null || props.readonly) return;
+    agentDraft = null;
     closeView(false);
     session += 1;
     draftText.value = null;
@@ -551,15 +562,48 @@ function endWriting(focus: boolean): void {
     const editor = props.editor;
     writing.value = null;
     draftText.value = null;
+    agentDraft = null;
     if (editor === null) return;
     releaseSelection(editor);
     if (focus) editor.view.focus();
 }
 
-function submit(text: string): void {
+async function submit(text: string): Promise<void> {
     const editor = props.editor;
     const target = writing.value;
-    if (editor === null || target === null) return;
+    if (editor === null || target === null || submitting.value) return;
+    const toAgent = agentDraft;
+    if (toAgent !== null) {
+        // 交给对话会改变焦点；等结果回来后再决定是否关卡片，失败时仍可重试同一条。
+        submitting.value = true;
+        let persisted = false;
+        try {
+            const before = new Set(listComments(editor.state.doc).map((info) => info.identity));
+            const savedRef = toAgent.saved;
+            const ok = savedRef === null ? props.editing.run("comment", {text, focus: false}) : props.editing.run("comment-edit", {...savedRef, text});
+            if (!ok) return;
+            const saved = savedRef === null ? listComments(editor.state.doc).find((info) => info.body === text && !before.has(info.identity)) : listComments(editor.state.doc).find((info) => info.index === savedRef.index);
+            if (saved === undefined) return;
+            toAgent.saved = refOf(saved);
+            toAgent.comment = {...toAgent.comment, body: text};
+            if (!(await props.menus.save(toAgent.comment.address))) {
+                props.menus.notify("agentCommentSaveFailed");
+                return;
+            }
+            persisted = true;
+            if (writing.value !== target) return;
+            const result = await props.menus.execute(ADD_COMMENT_DRAFT_COMMAND, toAgent.comment);
+            if (writing.value !== target) return;
+            if (result.ok) endWriting(false);
+            else props.menus.notify("agentCommentFailed");
+        } catch (error) {
+            props.menus.reportError(error);
+            props.menus.notify(persisted ? "agentCommentFailed" : "agentCommentSaveFailed");
+        } finally {
+            submitting.value = false;
+        }
+        return;
+    }
     if (target.ref === null) {
         // 经控件句柄同步执行：加不上（选区折了、所在的块不再允许批注、块已经不是打开时那一块）时留在“写”里，字还在，不关成“已保存”（输出 28）。
         const block = target.block;
@@ -630,10 +674,11 @@ defineExpose({
                 :labels="labels"
                 :session="writing.session"
                 :draft="draftText"
+                :pending="submitting"
                 @update:draft="(text) => { draftText = text; }"
                 @submit="submit"
                 @cancel="endWriting(true)"
-                @dismiss="endWriting(false)"
+                @dismiss="!submitting && endWriting(false)"
             />
             <template v-else>
                 <MarkdownCommentCard
@@ -667,13 +712,14 @@ defineExpose({
                 :session="writing?.session ?? 0"
                 :version="tick"
                 :draft="draftText"
+                :pending="submitting"
                 @update:draft="(text) => { draftText = text; }"
                 @edit="(info) => beginEdit(info, info.start)"
                 @remove="remove"
                 @select="select"
                 @submit="submit"
                 @cancel="endWriting(true)"
-                @dismiss="endWriting(false)"
+                @dismiss="!submitting && endWriting(false)"
             />
         </Transition>
     </Teleport>

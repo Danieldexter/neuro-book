@@ -176,6 +176,7 @@ export default {
         hideJson: "Hide JSON",
     },
     composer: {
+        removeContext: "Remove comment on {{name}}",
         label: "Message input",
         placeholder: "Type a message, Enter to send",
         placeholderRunning: "Enter to add a note, Ctrl+Enter to queue",

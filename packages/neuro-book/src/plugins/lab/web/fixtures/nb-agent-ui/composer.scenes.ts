@@ -32,6 +32,13 @@ const HELD: ComposerView["queued"] = [
 const NO_FILES = {interaction: {...conversationContext().interaction, canRegisterAttachments: false}};
 
 export const agentConversationComposerScenes: Scene[] = [
+    {id: "comments", label: "待发批注：可展开审阅、移除与合发", input: {props: {ctx: composerCtx({context: {label: "2 条批注", items: [
+        {id: "a", label: "project://正文/第三章.md", text: "原文：\n雨越下越大。\n批注：\n补一笔雨声，保留人物的迟疑。"},
+        {id: "b", label: "project://正文/第四章.md", text: "原文：\n他没有回头。\n批注：\n这里先别揭开谜底。"},
+    ]}})}}},
+    {id: "comments-english", label: "待发批注：英文长文件名", input: {props: {ctx: composerCtx({context: {label: "1 条批注", items: [
+        {id: "a", label: "project://chapters/The-long-night-before-the-storm.md", text: "Original:\nThe rain grew heavier.\nComment:\nAdd one detail about the sound of rain without changing the character's voice."},
+    ]}})}}},
     {id: "idle", label: "空闲", input: {props: {ctx: composerCtx()}}},
     {id: "draft", label: "带草稿", input: {props: {ctx: composerCtx({draft: {text: DRAFT, version: 1}})}}},
     {id: "running", label: "运行中（停止按钮）", input: {props: {ctx: composerCtx({}, {run: {status: "running", phase: "正在思考"}})}}},

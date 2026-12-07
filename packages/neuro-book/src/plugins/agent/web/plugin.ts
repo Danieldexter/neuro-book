@@ -76,7 +76,9 @@ import type {SkillInit} from "./skill-init";
 import {createSkillsClient, OPEN_PROFILE_SETTINGS_ITEM, skillAddress, skillMenu} from "./skills";
 import {createStickerPacksClient} from "./sticker-packs";
 import {profilesUsingSticker} from "./sticker-usage";
-import {draftOf, DraftsSchema, NO_DRAFTS, withDraft} from "./drafts";
+import {commentDraftsOf, draftOf, DraftsSchema, NO_DRAFTS, withCommentDrafts, withDraft} from "./drafts";
+import {ADD_COMMENT_DRAFT_COMMAND, AgentCommentDraftSchema} from "../shared/contracts";
+import type {AgentCommentDraft} from "../shared/contracts";
 import {gatedProvider} from "./owner-providers";
 import {createContactOpener} from "./contact-opener";
 import type {ContactOpener} from "./contact-opener";
@@ -113,6 +115,7 @@ const REFERENCE_MENU_ITEMS: ReadonlyArray<{readonly id: string; readonly declara
 ];
 /** 别的插件的命令，公开合同：打开编辑器的文件（docs/specs/workbench/editor.md）、打开视图（docs/specs/workbench/views.md 输出 14）。 */
 const EDITOR_OPEN_COMMAND = "nbook.editor.open";
+const EDITOR_FOCUS_COMMAND = "nbook.editor.focus";
 const OPEN_VIEW_COMMAND = "nbook.view.open";
 
 /**
@@ -139,6 +142,7 @@ const COMMANDS: Readonly<Record<string, WrittenCommandDeclaration>> = {
     [SEARCH_SESSIONS_COMMAND]: command("Show the session history in the messages view and focus its search box."),
     [OPEN_REQUESTS_COMMAND]: command("Open the model requests page; with a session id, only that session, and with a request number, that request selected.", Type.Object({sessionId: Type.Optional(Type.String({minLength: 1})), request: Type.Optional(Type.Integer({minimum: 1}))}, {additionalProperties: false})),
     [REFERENCE_FILES_COMMAND]: command("Insert files as references into the current conversation's input box and focus it.", Type.Object({addresses: Type.Array(Type.String({minLength: 1}), {minItems: 1, maxItems: 100})}, {additionalProperties: false})),
+    [ADD_COMMENT_DRAFT_COMMAND]: command("Add a saved document comment to the current conversation draft without sending it.", AgentCommentDraftSchema),
 };
 
 const agentState = definePublicState(descriptor.id, {
@@ -409,20 +413,32 @@ export const agentBrowserPlugin: PluginDefinition = {
              * 交接，先挂新的、后卸旧的或反过来）：每个实例在自己的 `setup` 里取一个函数 ref，各记各的，卸掉哪个删哪个，用最后挂上的。
              * 没有画着的对话时命令先揭示消息视图，要插的文字留在 `pendingReference`，消息视图的对话挂上时取走。
              */
-            type ComposerHandle = {insertIntoComposer(text: string): boolean};
+            type ComposerHandle = {insertIntoComposer(text: string): boolean; addCommentDraft(comment: AgentCommentDraft): Promise<boolean>};
             const composers = new Map<ConversationPosition, readonly ComposerHandle[]>();
             const composerAt = (position: ConversationPosition): ComposerHandle | undefined => composers.get(position)?.at(-1);
             let pendingReference: string | null = null;
+            const pendingComments: AgentCommentDraft[] = [];
+            let commentWrites = Promise.resolve();
+            const commentNotInserted = (): CommandResult<null> => ({ok: false, code: "execution-error", reason: agentText("commentDrafts.notInserted")});
             /** 插不进时（输入框只读、被盖住或藏着）告诉用户：资源管理器的右键只把命令的失败记进诊断。 */
             const notInserted = (): CommandResult<null> => {
                 void notifications.notify({tone: "warning", message: agentText("reference.readonly")});
                 return {ok: false, code: "execution-error", reason: agentText("reference.readonly")};
             };
             const insertPending = (handle: ComposerHandle): void => {
-                if (pendingReference === null) return;
-                const pending = pendingReference;
-                pendingReference = null;
-                if (!handle.insertIntoComposer(pending)) notInserted();
+                if (pendingReference !== null) {
+                    const pending = pendingReference;
+                    pendingReference = null;
+                    if (!handle.insertIntoComposer(pending)) notInserted();
+                }
+                for (const comment of pendingComments.splice(0)) {
+                    void handle.addCommentDraft(comment).then((added) => {
+                        if (!added) void notifications.notify({tone: "warning", message: agentText("commentDrafts.notInserted")});
+                    }).catch((error: unknown) => {
+                        report("comment-draft-add-failed", String(error));
+                        void notifications.notify({tone: "warning", message: agentText("commentDrafts.notInserted")});
+                    });
+                }
             };
             /** 在组件的 `setup` 里调用：交回这个实例的函数 ref（渲染时每次给同一个，Vue 只在挂上与卸掉时调它）。 */
             const composerRef = (position: ConversationPosition): ((instance: unknown) => void) => {
@@ -513,6 +529,7 @@ export const agentBrowserPlugin: PluginDefinition = {
 
             // 归属插件的单数地址（resources.md 输出 21、22）：与服务端按同一批顶层声明挑一次，诊断只由服务端写。
             const ownerRoots = validOwnerRoots(context.declarations);
+            const emptyDraftKey = (position: ConversationPosition): string => `new:${project ?? "global"}:${position}`;
             /** 对话位置（右栏的消息视图、编辑区页面、书房的面板）共用的依赖；`position` 分开最近用过的记录与 Skill 初始化的确认框。 */
             const hostDeps = (position: ConversationPosition): SessionHostDeps => ({
                     remote,
@@ -552,6 +569,7 @@ export const agentBrowserPlugin: PluginDefinition = {
                         },
                     },
                     drafts: {
+                        emptyKey: emptyDraftKey(position),
                         read: async (session) => {
                             const opened = await storage.open(DRAFTS_RECORD, "drafts");
                             if (!opened.ok) return null;
@@ -562,6 +580,29 @@ export const agentBrowserPlugin: PluginDefinition = {
                             void storage.open(DRAFTS_RECORD, "drafts").then(async (opened) => {
                                 if (opened.ok) await opened.handle.update((current) => withDraft(current ?? NO_DRAFTS, session, value, clock.now()));
                             }).catch((error: unknown) => report("draft-save-failed", String(error)));
+                        },
+                    },
+                    commentDrafts: {
+                        read: async (session) => {
+                            await commentWrites;
+                            const opened = await storage.open(DRAFTS_RECORD, "drafts");
+                            if (!opened.ok) throw new Error("Comment drafts are unavailable");
+                            const snapshot = await opened.handle.read();
+                            if (snapshot.status !== "ok") return [];
+                            return commentDraftsOf(snapshot.value, session ?? emptyDraftKey(position), clock.now());
+                        },
+                        write: (session, comments) => {
+                            // 同一窗口的追加、移除与发送清空按用户操作的先后写，慢写不能把发过的批注放回草稿。
+                            commentWrites = commentWrites.then(async () => {
+                                const opened = await storage.open(DRAFTS_RECORD, "drafts");
+                                if (!opened.ok) throw new Error("Comment drafts are unavailable");
+                                const saved = await opened.handle.update((value) => withCommentDrafts(value ?? NO_DRAFTS, session ?? emptyDraftKey(position), comments, clock.now()));
+                                if (!saved.ok) throw new Error("Comment draft update failed");
+                            }).catch((error: unknown) => {
+                                report("comment-draft-save-failed", String(error));
+                                void notifications.notify({tone: "warning", message: agentText("commentDrafts.saveFailed")});
+                            });
+                            return commentWrites;
                         },
                     },
                     warnCost: () => settings.get(agentSettings.settings.warnCost),
@@ -818,6 +859,12 @@ export const agentBrowserPlugin: PluginDefinition = {
                 // 与宿主同一个时钟：起点是宿主按它记的。
                 paint: {position, now: () => clock.now(), record: recordPaint},
                 referenceLabel: text.t(agentText("reference.drop")),
+                onActivate: () => conversationFocus.focus(position),
+                returnToEditor: () => {
+                    void commands.execute(EDITOR_FOCUS_COMMAND).then((result) => {
+                        if (!result.ok) report("comment-return-failed", `focusing the editor failed: ${result.code}`);
+                    });
+                },
             });
 
             const conversationComponent = async (position: "view" | "page"): Promise<Component> => {
@@ -1068,6 +1115,29 @@ export const agentBrowserPlugin: PluginDefinition = {
                     if (position === "view") await revealMessages();
                     else if (position === "page") await commands.execute(OPEN_PAGE_COMMAND, {id: CONVERSATION_PAGE});
                     return composerAt(position)?.insertIntoComposer(text) === true ? done : notInserted();
+                }},
+                [ADD_COMMENT_DRAFT_COMMAND]: {run: async (args) => {
+                    const comment = args as AgentCommentDraft;
+                    const position = conversationFocus.current.value;
+                    if (position === null || composerAt(position) === undefined) {
+                        pendingComments.push(comment);
+                        if (!(await revealMessages())) {
+                            const index = pendingComments.indexOf(comment);
+                            if (index !== -1) pendingComments.splice(index, 1);
+                            return commentNotInserted();
+                        }
+                        const shown = composerAt("view");
+                        if (shown !== undefined) insertPending(shown);
+                        return done;
+                    }
+                    if (position === "view" && !(await revealMessages())) return commentNotInserted();
+                    if (position === "page" && !(await commands.execute(OPEN_PAGE_COMMAND, {id: CONVERSATION_PAGE})).ok) return commentNotInserted();
+                    try {
+                        return await composerAt(position)?.addCommentDraft(comment) === true ? done : commentNotInserted();
+                    } catch (error) {
+                        report("comment-draft-add-failed", String(error));
+                        return commentNotInserted();
+                    }
                 }},
                 [FOCUS_SESSION_COMMAND]: {run: async (args) => {
                     const sessionId = (args as {sessionId?: string} | undefined)?.sessionId ?? activity.target.value ?? unreadSession();

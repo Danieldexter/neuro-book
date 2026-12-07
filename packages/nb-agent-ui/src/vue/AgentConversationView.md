@@ -122,6 +122,8 @@ type AgentConversationViewExpose = {
     scrollToLatest(): void;
     /** 把一段文字插进输入框（宿主的引用）；输入框不在、正藏着（等用户回答）或不能写时交回 false。规则同输入框的 `insert`。 */
     insertIntoComposer(text: string): boolean;
+    /** 输入框可接收待发上下文；等回答、不可写或没有输入框时为 false。 */
+    canInsertIntoComposer(): boolean;
 };
 ```
 

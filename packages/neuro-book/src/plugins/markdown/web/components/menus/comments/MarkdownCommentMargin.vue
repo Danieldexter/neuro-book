@@ -47,6 +47,7 @@ const props = defineProps<{
     version: number;
     /** 写着的字（宿主存，见卡片的 `draft`）。 */
     draft: string | null;
+    pending?: boolean;
 }>();
 const emit = defineEmits<{
     (event: "edit", info: CommentInfo): void;
@@ -311,6 +312,7 @@ defineExpose({
                         :labels="props.labels"
                         :session="props.session"
                         :draft="props.draft"
+                        :pending="props.pending"
                         @edit="activeInfo(slot) !== null && emit('edit', activeInfo(slot) as CommentInfo)"
                         @remove="activeInfo(slot) !== null && emit('remove', activeInfo(slot) as CommentInfo)"
                         @previous="step(slot, -1)"

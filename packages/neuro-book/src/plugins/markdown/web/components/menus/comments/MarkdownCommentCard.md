@@ -30,6 +30,8 @@ type MarkdownCommentCardProps = {
     total: number;
     mode: "view" | "write";
     readonly: boolean;
+    /** 正在保存：输入只读，保存键显示进行中且不可重复确认；缺省 false。 */
+    pending?: boolean;
     /** 浮层或页边里的卡片，缺省浮层。 */
     variant?: "float" | "margin";
     /** 页边里这条是当前批注（光标所在的、写着的）：编辑、删除按钮显现。 */

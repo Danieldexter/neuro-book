@@ -42,6 +42,21 @@ function mountComposer(props: {ctx: ReturnType<typeof ctx>; layout?: "stacked" |
 }
 
 describe("AgentConversationComposer 单行版式", () => {
+    it("待发上下文显示数量、可展开审阅与移除，不补写文字也能点发送；审阅不触发发送", async () => {
+        const view = mountComposer({ctx: ctx({composer: {context: {label: "1 条批注", items: [{id: "a", label: "第一章.md", text: "原文：天色将晚\n批注：加一点环境"}]}}}), layout: "inline"});
+        const composer = view.findComponent(AgentConversationComposer);
+        expect(view.get("[data-composer-context]").text()).toBe("1 条批注");
+        expect(view.get("[data-composer-context] button").attributes("aria-label")).toBe("1 条批注");
+        await view.get("[data-composer-context] button").trigger("click");
+        expect(view.get("[data-composer-context] pre").text()).toContain("批注：加一点环境");
+        expect(composer.emitted("action")).toBeUndefined();
+        expect(view.get('[data-composer-action="send"]').attributes("disabled")).toBeUndefined();
+        await view.get('[data-composer-action="send"]').trigger("click");
+        expect(composer.emitted("action")?.at(-1)).toEqual([{type: "composer.submit", text: "", delivery: "prompt"}]);
+        await view.get('[data-composer-context] button[aria-label="移除 第一章.md 的批注"]').trigger("click");
+        expect(composer.emitted("action")?.at(-1)).toEqual([{type: "composer.contextRemoved", id: "a"}]);
+        view.unmount();
+    });
     it("正文与控件同一行，前置按钮在正文前；允许登记附件时退回两层", () => {
         const inline = mountComposer({ctx: ctx(), layout: "inline"});
         const frame = inline.get("[data-composer-layout]");

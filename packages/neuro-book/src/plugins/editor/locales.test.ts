@@ -181,6 +181,10 @@ const LEGACY: Readonly<Record<string, {readonly "zh-CN": string; readonly "en-US
 };
 
 const RUNTIME: Readonly<Record<string, {readonly "zh-CN": string; readonly "en-US": string}>> = {
+    "menus.agentComment": {"zh-CN": "给 Agent 批注", "en-US": "Comment for Agent"},
+    "menus.agentCommentSave": {"zh-CN": "加入对话", "en-US": "Add to conversation"},
+    "menus.agentCommentSaveFailed": {"zh-CN": "正文里的批注尚未保存，未加入对话。请处理编辑器中的保存提示后重试。", "en-US": "The document comment has not been saved and was not added to the conversation. Resolve the save issue in the editor, then try again."},
+    "menus.agentCommentFailed": {"zh-CN": "批注已保存在正文里，未加入对话。可重新点“加入对话”，不会重复添加正文批注。", "en-US": "The comment is saved in the document but was not added to the conversation. Try Add to conversation again; the document comment will not be duplicated."},
     "tabMenu.float": {"zh-CN": "浮动", "en-US": "Float"},
     // 桌面窗口关闭时的询问（docs/specs/workbench/editor.md 输出 66）。
     "windowCloseDialog.title": {"zh-CN": "关闭窗口前保存修改？", "en-US": "Save changes before closing?"},

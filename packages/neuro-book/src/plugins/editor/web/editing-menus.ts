@@ -25,7 +25,7 @@ const RESOURCE: ReadonlySet<string> = new Set(["resource"]);
 const NONE: ReadonlySet<string> = new Set();
 
 export function createEditorMenus(options: {
-    readonly area: () => Pick<EditorArea, "groups"> | null;
+    readonly area: () => Pick<EditorArea, "groups" | "documents"> | null;
     readonly commands: Pick<CommandService, "get" | "isEnabled" | "execute">;
     readonly state: Pick<PublicStateService, "read">;
     readonly items: Readonly<Record<string, Items>>;
@@ -44,9 +44,7 @@ export function createEditorMenus(options: {
         const tab = groups?.activeTab() ?? null;
         return tab === null || tab.kind === "page" ? null : tab.address;
     };
-    const execute = (command: string, args: Readonly<Record<string, unknown>> = {}): void => {
-        void options.commands.execute(command, args, {source: "user"});
-    };
+    const execute = (command: string, args: Readonly<Record<string, unknown>> = {}) => options.commands.execute(command, args, {source: "user"});
     return {
         title: (action) => options.text.t(editorText(`commands.nbook.edit.${action}.title` as never)),
         label: (key, params) => options.text.t(editorText(`menus.${key}` as never, params)),
@@ -62,8 +60,13 @@ export function createEditorMenus(options: {
             void options.version.value;
             return options.commands.get(command).ok;
         },
-        run: (action: EditingActionId, args) => execute(editingCommandId(action), args),
+        run: (action: EditingActionId, args) => { void execute(editingCommandId(action), args); },
         execute,
+        save: async (address) => {
+            const documents = options.area()?.documents;
+            if (documents === undefined || documents.get(address) === null) return false;
+            return (await documents.coordinator.save([address])).every((item) => item.ok);
+        },
         contributed: (point) => {
             void options.version.value;
             const address = activeAddress();

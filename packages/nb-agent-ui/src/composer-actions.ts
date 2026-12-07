@@ -23,9 +23,10 @@ export function resolveSubmission(input: {
     running: boolean;
     commands: readonly string[];
     deliveries: {steer: boolean; followup: boolean};
+    hasContext?: boolean;
 }): ComposerSubmission {
     const text = input.text.trim();
-    if (text === "") {
+    if (text === "" && input.hasContext !== true) {
         return null;
     }
     const command = /^\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text);

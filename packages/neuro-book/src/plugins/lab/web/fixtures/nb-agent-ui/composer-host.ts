@@ -160,8 +160,14 @@ export function useLabComposerHost(options: HostOptions) {
         }
         switch (action.type) {
             case "composer.submit":
-                submit(action.text, action.delivery);
+                submit([...(composer().context?.items.map((item) => item.text) ?? []), action.text].filter((part) => part !== "").join("\n\n"), action.delivery);
+                writeComposer({context: undefined});
                 return true;
+            case "composer.contextRemoved": {
+                const items = composer().context?.items.filter((item) => item.id !== action.id) ?? [];
+                writeComposer({context: items.length === 0 ? undefined : {label: `${items.length} 条批注`, items}});
+                return true;
+            }
             case "composer.stop": {
                 const queued = action.clearQueue === true ? [] : composer().queued.map((item) => ({...item, held: item.held ?? {reason: "你停止了这一轮"}}));
                 options.write({run: {status: "idle", phase: ""}, composer: {...composer(), queued}});

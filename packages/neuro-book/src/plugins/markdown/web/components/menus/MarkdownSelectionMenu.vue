@@ -7,6 +7,7 @@ import {computed, onBeforeUnmount, ref, watch} from "vue";
 
 import {EDITING_ACTIONS, EDITOR_SELECTION_POINT} from "nbook/plugins/editor/shared/contracts";
 import type {EditingActionId, EditorEditing, EditorMenus} from "nbook/plugins/editor/shared/contracts";
+import {ADD_COMMENT_DRAFT_COMMAND} from "nbook/plugins/agent/shared/contracts";
 
 import MarkdownBlockTypeMenu from "./MarkdownBlockTypeMenu.vue";
 import MarkdownColorButton from "./MarkdownColorButton.vue";
@@ -23,7 +24,7 @@ const props = defineProps<{
     /** 别的弹层（注音的输入框）开着时不显示。 */
     suspended: boolean;
 }>();
-const emit = defineEmits<{(event: "prompt", action: "ruby" | "comment" | "link"): void}>();
+const emit = defineEmits<{(event: "prompt", action: "ruby" | "comment" | "agent-comment" | "link"): void}>();
 
 /**
  * 这些状态只由指针、键盘与编辑器事件推进，不写 ProseMirror 插件视图：换文档时 `plugins` 数组换了，插件视图会全部重建
@@ -135,6 +136,7 @@ const buttonTitle = (id: EditingActionId): string => {
 <template>
     <AnchoredPopover :open="visible" :anchor="anchor">
         <Toolbar variant="flat" :aria-label="props.menus.label('selection')" class="markdown-selection-menu" data-markdown-selection-menu>
+            <IconButton v-if="props.menus.has(ADD_COMMENT_DRAFT_COMMAND)" size="sm" icon-class="i-lucide-plus" :title="props.menus.label('agentComment')" :aria-label="props.menus.label('agentComment')" :disabled="!props.editing.enabled('comment')" data-agent-comment @click="emit('prompt', 'agent-comment')" />
             <MarkdownBlockTypeMenu :editing="props.editing" :menus="props.menus" :readonly="props.readonly" in-selection-menu />
             <span class="mx-1 h-4 w-px shrink-0 bg-[var(--divider)]" aria-hidden="true" />
             <IconButton
@@ -193,6 +195,8 @@ const buttonTitle = (id: EditingActionId): string => {
 <style scoped>
 .markdown-selection-menu {
     width: auto;
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
     padding: 4px;
 }
 </style>

@@ -30,6 +30,7 @@ import {agentGlobalAddress} from "../shared/addresses";
 import {ownerRootAddress} from "../shared/owner-roots";
 import type {OwnerRoots} from "../shared/owner-roots";
 import {MAIN_PROFILE} from "../shared/contracts";
+import type {AgentCommentDraft} from "../shared/contracts";
 import {AGENT_MODES_EXTENSION, MODE_SWITCH_KIND} from "../shared/permissions";
 import type {AgentMode, ModeSwitchRequest, Rule} from "../shared/permissions";
 import {rulesToRemember} from "./permission-rules";
@@ -72,6 +73,7 @@ type PendingSend = {
     readonly release?: "keep" | "followups";
     readonly typed?: string | null;
     restore(): void;
+    restoreDetached?(): void;
 };
 
 const REJECT_KEYS = {
@@ -226,7 +228,9 @@ export interface SessionHostDeps {
         upload(session: string, file: File): Promise<{readonly ok: true; readonly value: UploadedAttachment} | {readonly ok: false; readonly code: string}>;
     };
     /** 按会话的草稿；写是尽力而为，丢了只是少一份没发的字。 */
-    readonly drafts: {read(session: string): Promise<string | null>; write(session: string, text: string): void};
+    readonly drafts: {read(session: string): Promise<string | null>; write(session: string, text: string): void; emptyKey?: string};
+    /** null 是这个对话位置还没建会话的草稿。 */
+    readonly commentDrafts?: {read(session: string | null): Promise<readonly AgentCommentDraft[]>; write(session: string | null, comments: readonly AgentCommentDraft[]): void | Promise<void>};
     readonly warnCost: () => number;
     /** 有留着的话时继续怎么发（conversation.md 输出 47）；点继续时现读。 */
     readonly resumeMode: () => "merge" | "keep" | "followups";
@@ -330,6 +334,8 @@ export interface SessionHost {
     /** 新建并打开；`profile` 缺省用主创。 */
     create(profile?: string): Promise<string | null>;
     act(action: AgentViewAction): void;
+    /** 追加已保存的正文批注；切走了会话时拒绝，id 相同的重试不会重复追加。 */
+    addCommentDraft(comment: AgentCommentDraft): Promise<boolean>;
     /** 当前会话的 Profile；还没有会话时是新建要用的主创。`$` 菜单按它取白名单。响应式：快照到了会跟着变。 */
     profileKey(): string;
     /** 开着的会话的 Profile；没开会话、或会话头的快照还没到时为 null（不像 `profileKey` 那样退回主创）。响应式，同上。 */
@@ -544,8 +550,9 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         unsavedDraft = null;
     };
     const noteDraft = (text: string): void => {
-        if (sessionId.value === null) return;
-        unsavedDraft = {session: sessionId.value, text};
+        const id = sessionId.value ?? deps.drafts.emptyKey;
+        if (id === undefined) return;
+        unsavedDraft = {session: id, text};
         cancelDraftSave?.();
         cancelDraftSave = deps.schedule(flushDraft, DRAFT_SAVE_DELAY_MS);
     };
@@ -560,6 +567,41 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         setDraftSilently(text);
         noteDraft(text);
     };
+
+    const commentsBySession = new Map<string | null, readonly AgentCommentDraft[]>();
+    const commentLoads = new Map<string | null, Promise<void>>();
+    const commentsOf = (): readonly AgentCommentDraft[] => commentsBySession.get(sessionId.value) ?? [];
+    const writeComments = (id: string | null, comments: readonly AgentCommentDraft[]): void | Promise<void> => {
+        commentsBySession.set(id, comments);
+        bump();
+        return deps.commentDrafts?.write(id, comments);
+    };
+    const loadComments = (id: string | null): Promise<void> => {
+        if (commentsBySession.has(id)) return Promise.resolve();
+        const pending = commentLoads.get(id);
+        if (pending !== undefined) return pending;
+        const reading = (deps.commentDrafts?.read(id) ?? Promise.resolve([])).then((comments) => {
+            if (!commentsBySession.has(id)) commentsBySession.set(id, comments);
+            bump();
+        }).catch((error: unknown) => {
+            deps.report("conversation-comment-draft-failed", String(error));
+            throw error;
+        }).finally(() => commentLoads.delete(id));
+        commentLoads.set(id, reading);
+        return reading;
+    };
+    async function addCommentDraft(comment: AgentCommentDraft): Promise<boolean> {
+        const id = sessionId.value;
+        flushDraft();
+        await loadComments(id);
+        if (sessionId.value !== id || disposed) return false;
+        const comments = commentsOf();
+        const existing = comments.find((item) => item.id === comment.id);
+        if (existing === undefined) await writeComments(id, [...comments, comment]);
+        else if (existing.address !== comment.address || existing.quote !== comment.quote || existing.body !== comment.body) await writeComments(id, comments.map((item) => item.id === comment.id ? comment : item));
+        return true;
+    }
+    const commentText = (comment: AgentCommentDraft): string => `文件：${comment.address}\n原文：\n${comment.quote}\n批注：\n${comment.body}`;
 
     async function readChunks(fetch: (index: number) => Promise<{ok: true; value: {text: string; last: boolean}} | {ok: false; code: string}>): Promise<string | null> {
         let text = "";
@@ -1166,6 +1208,8 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         if (sessionId.value !== null) keepUiState(sessionId.value);
         const kept = keptUiStates.get(id);
         const switching = sessionId.value !== id;
+        const unbound = sessionId.value === null;
+        const unboundComments = sessionId.value === null && options.keepDraft === true ? commentsOf() : [];
         // 还没有会话时选的模式只属于接下来新建的那一个；打开别的会话就作废，否则会悄悄带到以后新建的会话。
         draftMode = "normal";
         flushDraft();
@@ -1182,6 +1226,15 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         const target: Current = {id, transcript: createKernelTranscript({toolName: displayToolName, authorOf: (by) => authorOf(target, by), pinned: () => target.owner !== null && target.owner !== undefined, approvalTextOf: (approval) => approvalSource(approval, (ref) => deps.text.t(ref))}), release: null, chain: Promise.resolve(), failed: null, loading: true, firstVisible: null, historyLoading: false, branchPoints: [], tree: [], jobs: [], ancestors: [], owner: owners === undefined ? null : owners.known(id), headerUnreadable: false};
         current = target;
         sessionId.value = id;
+        if (unbound && deps.drafts.emptyKey !== undefined) {
+            deps.drafts.write(deps.drafts.emptyKey, "");
+            if (draftText !== "") noteDraft(draftText);
+        }
+        if (unboundComments.length > 0) {
+            writeComments(id, unboundComments);
+            writeComments(null, []);
+        }
+        void loadComments(id).catch(() => undefined);
         shownSeq.value = 0;
         if (unreadMark?.sessionId !== id) unreadMark = {sessionId: id, baseline: null, from: undefined};
         painting.value = {sessionId: id, startedAt: deps.now(), reattach: options.reattach === true, loaded: null};
@@ -1337,6 +1390,16 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         // 恢复期间用户又打开了别的会话（`open` 记了号，还在读会话头）：让给它，不恢复。
         const asked = routing;
         const id = await deps.recent.read();
+        if (id === null && current === null) {
+            const emptyKey = deps.drafts.emptyKey;
+            await Promise.all([
+                loadComments(null).catch(() => undefined),
+                emptyKey === undefined ? Promise.resolve() : deps.drafts.read(emptyKey).then((saved) => {
+                    if (saved !== null && current === null && asked === routing && draftText === "") setDraftSilently(saved);
+                }).catch((error: unknown) => deps.report("conversation-draft-failed", String(error))),
+            ]);
+            bump();
+        }
         if (id === null || current !== null || asked !== routing || disposed) return;
         // 有归属的会话照常恢复：它就在消息视图里（编辑区页面的宿主经 `open` 交给消息视图，自己不开）。消息视图的宿主交给联系人的打开
         // 流程（`route`）：主对话的联系人不能用时它盖原因、不订阅。
@@ -1394,7 +1457,10 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
 
     /** 发送结果未知：消息标出来，可以重发或移除，重发带上原来的附件。明确被拒：撤掉，文字与附件放回输入框，说明原因。 */
     function settleSend(target: Current, optimisticId: string, sent: PendingSend, result: {ok: boolean; code?: string; value?: {readonly value?: {readonly placement?: string}}}): void {
-        if (current !== target) return;
+        if (current !== target) {
+            if (!result.ok && !UNKNOWN_OUTCOME.has(result.code ?? "")) sent.restoreDetached?.();
+            return;
+        }
         if (result.ok) {
             // 受理了。交给运行的（`taken`）等它的 `input` 按 `commandId` 确认：实时帧与重连后按路径重建都会清（nb-agent-ui 的转录器），
             // 合并的那一条前面还有别人的话先跑时，它要留着显示“前面还有 N 条”。别的去向排队区会显示它，这里撤掉。
@@ -1418,19 +1484,29 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
 
     async function submit(text: string, delivery: "prompt" | "steer" | "followup"): Promise<void> {
         if (current?.loading) return;
+        const draftSession = sessionId.value;
+        const comments = commentsOf();
+        const sentText = [...comments.map(commentText), text].filter((part) => part.trim() !== "").join("\n\n");
         notice = null;
         setDraft("");
+        if (comments.length > 0) writeComments(draftSession, []);
         bump();
         if (current === null && (await createOnce()) === null) {
-            setDraft(text);
+            if (sessionId.value === draftSession) setDraft(text);
+            writeComments(draftSession, comments);
             bump();
             return;
         }
         const target = current!;
-        const {attachments, restore} = takeAttachments(text);
-        const input = attachments.length === 0 ? {text} : {text, attachments: [...attachments]};
+        const taken = takeAttachments(text);
+        const attachments = taken.attachments;
+        const restoreDetached = (): void => {
+            if (comments.length > 0) writeComments(target.id, [...comments, ...(commentsBySession.get(target.id) ?? []).filter((item) => !comments.some((sent) => sent.id === item.id))]);
+        };
+        const restore = (): void => { taken.restore(); restoreDetached(); };
+        const input = attachments.length === 0 ? {text: sentText} : {text: sentText, attachments: [...attachments]};
         if (delivery === "prompt" && target.transcript.queue().some((item) => item.state === "held")) {
-            await continueRun(target, {text, attachments, restore});
+            await continueRun(target, {text: sentText, draftText: text, attachments, restore, restoreDetached});
             return;
         }
         // 有归属的会话（bot 档）一律走 `send`：运行中带投递方式，有挂着的同步事项时一并以拒绝结算（`enqueue` 不收 `settlePending`）。
@@ -1441,9 +1517,9 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         if (delivery === "prompt" || ownedSend !== null) {
             const id = commandId();
             const optimisticId = `optimistic-${id}`;
-            target.transcript.addOptimistic({id: optimisticId, commandId: id, text, timestamp: deps.now()});
+            target.transcript.addOptimistic({id: optimisticId, commandId: id, text: sentText, timestamp: deps.now()});
             bump();
-            const sent: PendingSend = {commandId: id, input, restore, ...ownedSend};
+            const sent: PendingSend = {commandId: id, input, restore, restoreDetached, typed: text, ...ownedSend};
             settleSend(target, optimisticId, sent, await remote.send({sessionId: target.id, commandId: id, input, ...ownedSend}));
             return;
         }
@@ -1454,6 +1530,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
             notice = agentText("conversation.reject.other", {code: queued.code});
             bump();
         }
+        else if (!queued.ok && !UNKNOWN_OUTCOME.has(queued.code)) restoreDetached();
     }
 
     /** 继续进行中（含两步之间）：头行的“继续”与发送键不可用（conversation.md 输出 50）。 */
@@ -1464,10 +1541,10 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
      * 合并：用户留着的话（与写的字）合成一条走 `send{replaces}`；空着继续且用户留着的不到两条时走 `resume{keep}`；中断的运行先 `start`
      * 接着跑，再在这次运行里发。保留与按排队顺序：`resume{mode}`，写了字时 `send{release: mode}`。
      */
-    async function continueRun(target: Current, typed: {readonly text: string; readonly attachments: readonly UploadedAttachment[]; restore(): void} | null): Promise<void> {
+    async function continueRun(target: Current, typed: {readonly text: string; readonly draftText?: string; readonly attachments: readonly UploadedAttachment[]; restore(): void; restoreDetached?(): void} | null): Promise<void> {
         if (continuing) {
             if (typed !== null) {
-                setDraft(typed.text);
+                setDraft(typed.draftText ?? typed.text);
                 typed.restore();
             }
             return;
@@ -1477,7 +1554,8 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         const fail = (code: string): void => {
             if (current !== target) return;
             if (typed !== null) {
-                setDraft(draftText === "" ? typed.text : `${draftText}\n${typed.text}`);
+                const written = typed.draftText ?? typed.text;
+                setDraft(draftText === "" ? written : `${draftText}\n${written}`);
                 typed.restore();
             }
             notice = agentText("conversation.continue.failed", {code});
@@ -1498,7 +1576,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
                 const optimisticId = `optimistic-${id}`;
                 target.transcript.addOptimistic({id: optimisticId, commandId: id, text: input.text, timestamp: deps.now()});
                 bump();
-                const sent: PendingSend = {commandId: id, input, release: mode, typed: typed!.text, restore: typed!.restore};
+                const sent: PendingSend = {commandId: id, input, release: mode, typed: typed!.draftText ?? typed!.text, restore: typed!.restore, restoreDetached: typed?.restoreDetached};
                 settleSend(target, optimisticId, sent, await remote.send({sessionId: target.id, commandId: id, input, release: mode}));
                 return;
             }
@@ -1515,7 +1593,8 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
                 if (current !== target) return;
                 if (!ended.ok || ended.value !== null || target.transcript.run().status === "stopping") {
                     if (typed !== null) {
-                        setDraft(draftText === "" ? typed.text : `${draftText}\n${typed.text}`);
+                        const written = typed.draftText ?? typed.text;
+                        setDraft(draftText === "" ? written : `${draftText}\n${written}`);
                         typed.restore();
                     }
                     notice = agentText("conversation.continue.stopped");
@@ -1531,7 +1610,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
     }
 
     /** 合并的一条：用户留着的话（与写的字）合成；空着继续、用户留着的不到两条时只放行。`input-stale` 时按新的快照重新合成、再发一次。 */
-    async function sendMerged(target: Current, typed: {readonly text: string; readonly attachments: readonly UploadedAttachment[]; restore(): void} | null, input: {readonly text: string; readonly attachments?: readonly UploadedAttachment[]} | null): Promise<void> {
+    async function sendMerged(target: Current, typed: {readonly text: string; readonly draftText?: string; readonly attachments: readonly UploadedAttachment[]; restore(): void; restoreDetached?(): void} | null, input: {readonly text: string; readonly attachments?: readonly UploadedAttachment[]} | null): Promise<void> {
         for (let attempt = 0; attempt < 2; attempt += 1) {
             const userHeld = target.transcript.queue().filter((item) => item.state === "held" && item.by === undefined);
             if (typed === null && userHeld.length < 2) {
@@ -1547,7 +1626,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
             const optimisticId = `optimistic-${id}`;
             target.transcript.addOptimistic({id: optimisticId, commandId: id, text: merged.input.text, timestamp: deps.now()});
             bump();
-            const sent: PendingSend = {commandId: id, input: merged.input, ...(merged.replaces.length === 0 ? {} : {replaces: merged.replaces}), typed: typed?.text ?? null, restore: typed?.restore ?? (() => undefined)};
+            const sent: PendingSend = {commandId: id, input: merged.input, ...(merged.replaces.length === 0 ? {} : {replaces: merged.replaces}), typed: typed?.draftText ?? typed?.text ?? null, restore: typed?.restore ?? (() => undefined), restoreDetached: typed?.restoreDetached};
             const result = await remote.send({sessionId: target.id, commandId: id, input: merged.input, ...(sent.replaces === undefined ? {} : {replaces: sent.replaces})});
             // 留着的话在读到之后被改过或取消了：撤掉这条，按新的快照再合成一次（不重做 `start`）。
             if (!result.ok && result.code === "input-stale" && attempt === 0) {
@@ -1897,6 +1976,9 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
             case "composer.draftChanged":
                 draftText = action.text;
                 noteDraft(action.text);
+                return;
+            case "composer.contextRemoved":
+                writeComments(sessionId.value, commentsOf().filter((item) => item.id !== action.id));
                 return;
             // 第一屏的开场指令：换掉输入框里的文字，与在输入框里打的字一样存成草稿（conversation.md 输出 41）。
             case "composer.fill":
@@ -2267,6 +2349,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
                 resume: target?.transcript.interrupted() === true,
                 queued: target === null || target === undefined ? [] : [...target.transcript.queue().map((item) => queuedView(target, item)), ...noticeViews(target)],
                 draft,
+                ...(commentsOf().length === 0 ? {} : {context: {label: agentText("commentDrafts.count", {count: commentsOf().length}), items: commentsOf().map((comment) => ({id: comment.id, label: comment.address, text: commentText(comment)}))}}),
                 recall: target === null || target === undefined ? [] : recallOf(target.transcript.messages()),
                 attachments: [...uploads].map(([localId, entry]) => (entry.state === "ready"
                     ? {localId, state: "ready" as const, target: entry.uploaded!.uri}
@@ -2326,6 +2409,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
         open,
         create,
         act,
+        addCommentDraft,
         profileKey,
         sessionProfile,
         borrow() {

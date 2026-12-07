@@ -24,6 +24,8 @@
 
 ## 交互
 
+宿主可提供 `ctx.composer.context`：输入框外框顶部显示数量按钮（例如“1 条批注”），点开审阅每项的原文和意见，并可移除。移除只发 `composer.contextRemoved`，焦点回到输入框。没有补写文字时也能发送上下文；提交仍只发 `composer.submit`，上下文内容由宿主合并。存在上下文时单行版式退回两层。
+
 发送与按键（编辑器聚焦时）：
 
 | 操作 | 空闲 | 运行中 |
@@ -72,6 +74,8 @@ type AgentConversationComposerExpose = {
     focus(): void;
     /** 插入一段文字：焦点在输入框里时插在光标处，不在时插在末尾，之后焦点在输入框。会话还在加载时先记下、可写后插在末尾（交回 true）；别的只读不插，交回 false。 */
     insert(text: string): boolean;
+    /** 会话在加载，或当前输入框可写时为 true。 */
+    canInsert(): boolean;
 };
 ```
 

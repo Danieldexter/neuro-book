@@ -487,6 +487,8 @@ export type ComposerApprovalOption = {
 };
 
 export type ComposerView = {
+    /** 宿主持有的待发上下文；内容由宿主在提交时合并进用户消息。 */
+    context?: {label: Text; items: Array<{id: string; label: Text; text: string}>};
     models: ComposerModelView[];
     modelKey: string | null;
     /** 模型角色；缺省或为空时选择器只列模型。 */
@@ -699,6 +701,7 @@ export type BuiltinAgentViewAction =
     | {type: "composer.submit"; text: string; delivery: SubmitDelivery}
     | {type: "composer.stop"; clearQueue?: boolean}
     | {type: "composer.draftChanged"; text: string}
+    | {type: "composer.contextRemoved"; id: string}
     // 把一段文字放进输入框（第一屏的开场指令）：宿主换掉草稿、版本加一，编辑器才会显示它。`draftChanged` 方向相反，是编辑器报告用户打的字。
     | {type: "composer.fill"; text: string}
     | {type: "composer.attachmentAdded"; localId: string; kind: "image" | "file"; file: File}

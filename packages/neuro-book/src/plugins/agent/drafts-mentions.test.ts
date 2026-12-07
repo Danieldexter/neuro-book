@@ -2,10 +2,22 @@
 
 import {describe, expect, test} from "bun:test";
 
-import {DRAFT_TTL_MS, draftOf, MAX_DRAFTS, NO_DRAFTS, withDraft} from "./web/drafts";
+import {commentDraftsOf, DRAFT_TTL_MS, draftOf, MAX_DRAFTS, NO_DRAFTS, withCommentDrafts, withDraft} from "./web/drafts";
 import {createFileMentions, referenceText} from "./web/mentions";
 
 describe("草稿", () => {
+    test("文字与批注各自保存，空文字保留批注，移除最后一条且没有文字才删掉草稿", () => {
+        const comment = {id: "a", address: "project://第一章.md", quote: "天色将晚", body: "增加环境描写"};
+        const one = withCommentDrafts(NO_DRAFTS, "a", [comment], 10);
+        const typed = withDraft(one, "a", "保留语气", 20);
+        expect(commentDraftsOf(typed, "a", 20)).toEqual([comment]);
+        expect(draftOf(withCommentDrafts(typed, "a", [], 30), "a", 30)).toBe("保留语气");
+        const cleared = withDraft(typed, "a", "", 40);
+        expect(commentDraftsOf(cleared, "a", 40)).toEqual([comment]);
+        expect(withCommentDrafts(cleared, "a", [], 50).items).toEqual([]);
+        expect(commentDraftsOf(one, "b", 10)).toEqual([]);
+        expect(commentDraftsOf(one, "a", DRAFT_TTL_MS + 11)).toEqual([]);
+    });
     test("写、读、空文字删掉", () => {
         const one = withDraft(NO_DRAFTS, "a", "字", 100);
         expect(draftOf(one, "a", 100)).toBe("字");

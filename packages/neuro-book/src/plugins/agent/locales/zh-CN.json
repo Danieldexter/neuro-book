@@ -530,6 +530,9 @@
         "open-requests": {
             "title": "查看模型请求"
         },
+        "add-comment-draft": {
+            "title": "添加批注到对话"
+        },
         "reference-files": {
             "title": "引用到对话"
         }
@@ -940,6 +943,13 @@
             "ended": "已经结束",
             "gone": "已经不在"
         }
+    },
+    "commentDrafts": {
+        "count_other": "{{count}} 条批注",
+        "reviewTitle": "批注草稿",
+        "returnToChapter": "返回章节",
+        "notInserted": "批注已保存在正文里，未能加入对话。打开可输入的对话后重试。",
+        "saveFailed": "输入框里的批注未能保存到草稿。请发送或复制批注后再离开。"
     },
     "reference": {
         "otherProject": "这个文件属于另一部作品，到那部作品的窗口里打开。",

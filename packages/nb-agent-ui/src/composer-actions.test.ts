@@ -36,6 +36,10 @@ describe("resolveSubmission", () => {
     it("空白正文不发送", () => {
         expect(resolveSubmission({text: " \n\t", mod: false, running: false, commands: COMMANDS, deliveries: BOTH})).toBeNull();
     });
+    it("有宿主上下文时可以不补写文字直接发送，运行中的投递限制仍生效", () => {
+        expect(resolveSubmission({text: "", hasContext: true, mod: false, running: false, commands: COMMANDS, deliveries: BOTH})).toEqual({kind: "message", text: "", delivery: "prompt"});
+        expect(resolveSubmission({text: "", hasContext: true, mod: false, running: true, commands: COMMANDS, deliveries: {steer: false, followup: false}})).toBeNull();
+    });
 
     it("开头是登记的命令时执行命令，名称之后的文字是参数", () => {
         expect(resolveSubmission({text: "/rename  第三章 雨夜 ", mod: false, running: true, commands: COMMANDS, deliveries: BOTH}))

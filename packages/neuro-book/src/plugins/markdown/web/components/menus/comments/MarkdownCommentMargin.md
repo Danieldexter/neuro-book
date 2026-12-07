@@ -39,7 +39,7 @@ interface MarginSlot {
     expanded: boolean;
 }
 
-type MarkdownCommentMarginProps = {editor: Editor; scroller: HTMLElement; slots: ReadonlyArray<MarginSlot>; total: number; readonly: boolean; labels: CommentCardLabels; session: number; version: number; draft: string | null /* 写着的字，宿主存 */};
+type MarkdownCommentMarginProps = {editor: Editor; scroller: HTMLElement; slots: ReadonlyArray<MarginSlot>; total: number; readonly: boolean; labels: CommentCardLabels; session: number; version: number; draft: string | null /* 写着的字，宿主存 */; pending?: boolean /* 正在保存，传给卡片 */};
 ```
 
 事件：`edit(info)`、`remove(info)`、`select(info, expand)`（点卡片空白时 `expand` 为真，点同段的箭头为假）、`submit`、`update:draft`、`cancel`、`dismiss`。`expose` 一个 `layout()`：立刻排一次。

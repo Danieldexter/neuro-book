@@ -9,6 +9,7 @@
 
 ## 行为
 
+- **给 Agent**：`beginAdd(true)` 捕获文件地址与选中原文，“加入对话”先写正文批注，经 `menus.save(address)` 结算并保存源文件，再经 Agent 草稿命令追加同一条快照。只有对话的发送动作才运行。保存时保留卡片焦点（编辑动作 `comment` 的 `focus: false`），避免 Tiptap 延后的聚焦关掉失败后的重试卡片。保存失败和追加失败分别通知，卡片和文字仍在；重试更新已保存的同一条批注并沿用草稿 id，不重复添加正文批注。保存期间输入只读、确认键显示进行中，避免把这期间新写的字一起丢掉。对话成功接收后关卡片，焦点由对话输入框接住；取消只关卡片，已经保存的正文批注保留。
 - **何时弹**：三条路，都不需要正文有焦点，只读文档也弹；光标走进批注（点击、方向键）、没按 Ctrl 的悬停与点击都不弹。
   - **按住 Ctrl（⌘ 也行）悬停或点击**：滚动容器上的 `pointermove`，Ctrl 或 ⌘ 按着、目标在 `comment`、`.nb-comment-block` 里就立刻按指针坐标取位置（`posAtCoords`，取不到时用元素的 `posAtDOM`）再 `commentsAtPos` 取批注，没有就不弹；先停在批注上再按下 Ctrl 也弹（文档上的 `keydown`，用最后一次 `pointermove` 的位置）；按住 Ctrl 点击（`click`）同样弹，并把这张卡片记为“点开的”。Ctrl 加按下时在捕获阶段 `preventDefault`，不让 ProseMirror 把这次点击当成“选中整个块”，光标也不动。点在链接上（`a[href]`）的 Ctrl 点击除外：链接优先（[`workbench/markdown-editing.md`](../../../../../../../../../docs/specs/workbench/markdown-editing.md) 输出 53），这里不取消默认动作、不弹卡片，留给 `MarkdownLinkOpener` 打开链接；悬停与小符号照旧。
   - **点小符号**：批注末尾的小符号（`MarkdownCommentMarkers`，`[data-comment-marker]`）在 `click` 里处理：用 `posAtDOM` 取符号的位置，卡片里是在这里结束的批注（`commentsEndingAt`），点开的；再点同一个符号收起。符号上的 `mousedown` 在捕获阶段 `preventDefault`，不移动光标、不夺焦。

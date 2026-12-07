@@ -285,7 +285,7 @@ defineExpose({
         :readonly="props.readonly"
         :binding="props.binding"
         :suspended="cardOpen || commentWriting"
-        @prompt="(action) => (action === 'comment' ? commentLayer?.beginAdd() : openPrompt(action))"
+        @prompt="(action) => (action === 'comment' || action === 'agent-comment' ? commentLayer?.beginAdd(action === 'agent-comment') : openPrompt(action))"
     />
     <MarkdownSlashMenu
         :editor="props.editor"
@@ -327,6 +327,7 @@ defineExpose({
     />
     <MarkdownCommentLayer
         ref="commentLayer"
+        :base="props.base"
         :editor="props.editor"
         :scroller="props.scroller"
         :editing="props.editing"

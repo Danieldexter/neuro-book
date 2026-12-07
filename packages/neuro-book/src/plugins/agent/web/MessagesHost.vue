@@ -16,6 +16,7 @@ import type {ShallowRef} from "vue";
 
 import {AgentMessages} from "@notnotype/nb-agent-ui/vue";
 import type {MessagesSegmentPlacement} from "@notnotype/nb-agent-ui/vue";
+import type {AgentCommentDraft} from "../shared/contracts";
 
 import {viewHeadOf, viewRailOf} from "nbook/plugins/workbench/shared/contracts";
 import type {ViewContext} from "nbook/plugins/workbench/web/contracts";
@@ -197,7 +198,10 @@ onBeforeUnmount(model.watchRecent({
 }));
 
 /** 把引用插进聊天区的输入框；聊天区被盖住（选 bot、主对话还在取）时输入框用不了，交回 false。 */
-defineExpose({insertIntoComposer: (text: string): boolean => cover.value === null && (conversationRef.value?.insertIntoComposer(text) ?? false)});
+defineExpose({
+    insertIntoComposer: (text: string): boolean => cover.value === null && (conversationRef.value?.insertIntoComposer(text) ?? false),
+    addCommentDraft: async (comment: AgentCommentDraft): Promise<boolean> => cover.value === null && (await conversationRef.value?.addCommentDraft(comment) ?? false),
+});
 </script>
 
 <template>

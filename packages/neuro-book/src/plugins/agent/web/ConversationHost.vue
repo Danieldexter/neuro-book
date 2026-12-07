@@ -2,11 +2,12 @@
 /**
  * 对话位置的组件：右栏的视图和编辑区的页面是同一个。状态都在插件级的宿主里（`session-host.ts`），这里借用它，把视图接上，再放切换会话的面板。
  */
-import {computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch} from "vue";
+import {computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch} from "vue";
 
 import {AgentConversationView} from "@notnotype/nb-agent-ui/vue";
 import type {AgentConversationServices, AgentViewAction, AgentViewRegistry, AgentWelcomeView, StatusLineSetting} from "@notnotype/nb-agent-ui";
 import type {AgentViewRenderers} from "@notnotype/nb-agent-ui/vue";
+import {Button, SidePanel} from "@notnotype/nb-ui/components";
 
 import SkillInitDialog from "./components/SkillInitDialog.vue";
 import type {SessionHost} from "./session-host";
@@ -17,12 +18,13 @@ import SessionPanelHost from "./SessionPanelHost.vue";
 import {watchPaint} from "./paint-metric";
 import type {PaintPosition, PaintRecord} from "./paint-metric";
 import SubagentsEntry from "./components/SubagentsEntry.vue";
-import type {ProfileEntry} from "../shared/contracts";
+import type {AgentCommentDraft, ProfileEntry} from "../shared/contracts";
 import type {RunResults, SeenErrors} from "./subagents-panel";
 import {WORKBENCH_REFERENCE_DROP} from "nbook/plugins/workbench/shared/contracts";
 import type {ViewHead, WorkbenchReferenceDropHost} from "nbook/plugins/workbench/shared/contracts";
 import {useDropTarget} from "@notnotype/nb-layout/vue";
 import {referenceText} from "./mentions";
+import {useAgentPageText} from "./text";
 
 const props = defineProps<{
     host: SessionHost;
@@ -58,9 +60,31 @@ const props = defineProps<{
     paint?: {readonly position: PaintPosition; readonly now: () => number; readonly record: (level: "info" | "warning", record: PaintRecord) => void} | null;
     /** 资源管理器的行拖到输入框上时拖影写的字；给了才收拖进来的引用。 */
     referenceLabel?: string | null;
+    /** 窄屏面板退场后把焦点交回当前编辑器，由插件经编辑器公开命令完成。 */
+    returnToEditor: () => void;
 }>();
 
+const emit = defineEmits<{(event: "activate"): void}>();
+const t = useAgentPageText();
 const rootRef = ref<InstanceType<typeof AgentConversationView> | null>(null);
+const reviewOpen = ref(false);
+const reviewTarget = shallowRef<HTMLElement | null>(null);
+
+/** 收起的工作台仍挂着对话，不能只看组件在不在；输入框要能在视口里点到。 */
+function composerVisible(): boolean {
+    const composer = viewEl.value?.querySelector("[data-agent-composer]");
+    if (!(composer instanceof HTMLElement) || composer.closest("[inert]") !== null) return false;
+    const rect = composer.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || rect.left < 0 || rect.right > document.documentElement.clientWidth || rect.top < 0 || rect.bottom > window.innerHeight) return false;
+    return composer.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+}
+
+watch(reviewTarget, async (target) => {
+    if (target === null) return;
+    // 目标挂上后再等传送完成：保留原输入框实例与其尚未替换到 draft.text 的补写文字。
+    await nextTick();
+    rootRef.value?.focusComposer();
+});
 
 /**
  * 拖进来的引用（conversation.md）：登记在整个对话上，只有指针在能写的输入框上才收，别处交给外壳照旧在编辑区打开。反馈是输入框
@@ -92,6 +116,7 @@ provide(toolActionKey, (tool) => toolActionOf(props.registry, tool));
  * 元素，共用合同里写成 `object`，这里按元素收下。
  */
 const headTargets = computed(() => {
+    if (reviewTarget.value !== null) return null;
     const slots = props.head?.slots.value ?? null;
     if (slots === null) return null;
     const {start, title, end, handle} = slots;
@@ -164,43 +189,63 @@ defineExpose({
     focusComposer: () => rootRef.value?.focusComposer(),
     /** 把引用插进输入框（“引用到对话”与拖入的引用）；输入框不在或只读时交回 false。 */
     insertIntoComposer: (text: string): boolean => rootRef.value?.insertIntoComposer(text) ?? false,
+    async addCommentDraft(comment: AgentCommentDraft): Promise<boolean> {
+        if (rootRef.value?.canInsertIntoComposer() !== true) return false;
+        const added = await props.host.addCommentDraft(comment);
+        if (added) {
+            if (!composerVisible() && !reviewOpen.value) {
+                reviewOpen.value = true;
+            } else rootRef.value?.focusComposer();
+        }
+        return added;
+    },
 });
 </script>
 
 <template>
-    <AgentConversationView
-        ref="rootRef"
-        class="h-full w-full"
-        :ctx="props.host.ctx.value"
-        :services="props.services"
-        :registry="props.registry"
-        :renderers="props.renderers"
-        status-bar
-        :new-session="!props.noNewSession"
-        :welcome="props.welcome"
-        :draft-profile="props.draftProfile"
-        :status-line="props.statusLine.setting"
-        :head-targets="headTargets"
-        :head-window-drag="props.head?.ownHead.value === true"
-        :sessions-open="sessionsOpen"
-        :closable="typeof props.close === 'function'"
-        @update:sessions-open="(open: boolean) => (sessionsOpen = open)"
-        @action="onAction"
-        @close="props.close?.()"
-        @escape="props.close?.()"
-    >
-        <template v-if="ownList" #sessions="{close}">
-            <SessionPanelHost :store="props.list" :host="props.host" :pick-profile="props.pickProfile" :labels="props.labels" @opened="close()" />
-        </template>
-        <template #head-trailing>
-            <SubagentsEntry
-                :profiles="props.subagents.profiles"
-                :seen="props.subagents.seen"
-                :results="props.subagents.results"
-                @select="(sessionId: string) => props.host.act({type: 'session.select', sessionId})"
-            />
-        </template>
-    </AgentConversationView>
+    <Teleport :to="reviewTarget ?? 'body'" :disabled="reviewTarget === null">
+        <div class="h-full min-h-0 w-full" @focusin="emit('activate')" @pointerdown="emit('activate')">
+            <AgentConversationView
+                ref="rootRef"
+                class="h-full w-full"
+                :ctx="props.host.ctx.value"
+                :services="props.services"
+                :registry="props.registry"
+                :renderers="props.renderers"
+                status-bar
+                :new-session="!props.noNewSession"
+                :welcome="props.welcome"
+                :draft-profile="props.draftProfile"
+                :status-line="props.statusLine.setting"
+                :head-targets="headTargets"
+                :head-window-drag="reviewTarget === null && props.head?.ownHead.value === true"
+                :sessions-open="sessionsOpen"
+                :closable="typeof props.close === 'function'"
+                @update:sessions-open="(open: boolean) => (sessionsOpen = open)"
+                @action="onAction"
+                @close="props.close?.()"
+                @escape="props.close?.()"
+            >
+                <template v-if="ownList" #sessions="{close}">
+                    <SessionPanelHost :store="props.list" :host="props.host" :pick-profile="props.pickProfile" :labels="props.labels" @opened="close()" />
+                </template>
+                <template #head-trailing>
+                    <SubagentsEntry
+                        :profiles="props.subagents.profiles"
+                        :seen="props.subagents.seen"
+                        :results="props.subagents.results"
+                        @select="(sessionId: string) => props.host.act({type: 'session.select', sessionId})"
+                    />
+                </template>
+            </AgentConversationView>
+        </div>
+    </Teleport>
+    <SidePanel v-model:open="reviewOpen" width="100%" :label="t('commentDrafts.reviewTitle')" @closed="props.returnToEditor()">
+        <div class="shrink-0 p-2 pb-0">
+            <Button variant="ghost" size="sm" icon-class="i-lucide-arrow-left" @click="reviewOpen = false">{{ t('commentDrafts.returnToChapter') }}</Button>
+        </div>
+        <div ref="reviewTarget" class="min-h-0 flex-1" data-comment-review />
+    </SidePanel>
     <SkillInitDialog
         :open="props.skillInit.state.value.open"
         :name="props.skillInit.state.value.name"

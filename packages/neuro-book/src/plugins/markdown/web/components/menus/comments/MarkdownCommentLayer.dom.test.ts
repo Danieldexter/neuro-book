@@ -44,7 +44,7 @@ function stateOf(editor: Editor, markdown: string): EditorState {
 const DELAY = 10;
 
 /** 批注层要的最小宿主：编辑器、滚动容器、动作（真实实现）与菜单（文字取键名，键位用真实的匹配）。 */
-function harness(markdown: string, props: {readonly?: boolean; blocked?: boolean; marginDrawn?: boolean} = {}) {
+function harness(markdown: string, props: {readonly?: boolean; blocked?: boolean; marginDrawn?: boolean; menus?: Partial<EditorMenus>} = {}) {
     const scroller = document.createElement("div");
     const element = document.createElement("div");
     scroller.append(element);
@@ -75,9 +75,11 @@ function harness(markdown: string, props: {readonly?: boolean; blocked?: boolean
         label: (key: string, params?: Readonly<Record<string, string | number>>) => (params === undefined ? key : `${key} ${JSON.stringify(params)}`),
         matches: (action: "comment", event: KeyboardEvent) => keyEventMatches("Mod+Alt+M", "other", event),
         run: () => undefined,
+        save: async () => true,
+        ...props.menus,
     } as unknown as EditorMenus;
     const wrapper = mount(MarkdownCommentLayer, {
-        props: {editor: markRaw(editor), scroller, editing, menus, readonly: props.readonly ?? false, binding: "a", blocked: props.blocked ?? false, marginDrawn: props.marginDrawn ?? false, closeDelay: DELAY},
+        props: {editor: markRaw(editor), scroller, editing, menus, base: () => "project://chapters/第一章.md", readonly: props.readonly ?? false, binding: "a", blocked: props.blocked ?? false, marginDrawn: props.marginDrawn ?? false, closeDelay: DELAY},
         attachTo: document.body,
     });
     cleanups.push(() => {
@@ -149,6 +151,68 @@ const leaveComments = (editor: Editor): void => {
     // 指针移到正文里没有批注的地方。
     moveOver(editor.view.dom.querySelector("p") as Element);
 };
+
+describe("给 Agent 的选区批注", () => {
+    it("源文件保存失败时不追加草稿，处理后重试保存同一条批注", async () => {
+        let canSave = false;
+        const notices: string[] = [];
+        const execute = vi.fn(async () => ({ok: true as const, value: null}));
+        const {editor, wrapper} = harness("天色将晚。\n", {menus: {save: async () => canSave, execute, notify: (key) => { notices.push(key); }}});
+        editor.commands.setTextSelection(find(editor, "天色将晚"));
+        wrapper.vm.beginAdd(true);
+        await vi.waitFor(() => expect(popover()?.querySelector("textarea")).not.toBeNull());
+        await type(popover()!, "补一笔环境");
+        keyDown(popover()!.querySelector("textarea")!, {key: "Enter", ctrlKey: true});
+        await vi.waitFor(() => expect(notices).toEqual(["agentCommentSaveFailed"]));
+        expect(execute).not.toHaveBeenCalled();
+        expect(listComments(editor.state.doc)).toHaveLength(1);
+        canSave = true;
+        keyDown(popover()!.querySelector("textarea")!, {key: "Enter", ctrlKey: true});
+        await vi.waitFor(() => expect(popover()).toBeNull());
+        expect(listComments(editor.state.doc)).toHaveLength(1);
+    });
+
+    it("先写正文再交草稿；草稿失败保留输入，重试更新同一条正文批注并沿用 id", async () => {
+        const comments: Record<string, unknown>[] = [];
+        const notices: string[] = [];
+        const {editor, wrapper} = harness("天色将晚，她推开门。\n", {menus: {
+            execute: async (_command, args) => {
+                expect(listComments(editor.state.doc)).toHaveLength(1);
+                comments.push({...args});
+                return comments.length === 1 ? {ok: false, code: "execution-error", reason: "unavailable"} : {ok: true, value: null};
+            },
+            notify: (key) => { notices.push(key); },
+            reportError: (error) => { throw error; },
+        }});
+        editor.commands.setTextSelection(find(editor, "天色将晚"));
+        wrapper.vm.beginAdd(true);
+        await vi.waitFor(() => expect(popover()?.querySelector("textarea")).not.toBeNull());
+        await type(popover()!, "加一点环境描写");
+        keyDown(popover()!.querySelector("textarea")!, {key: "Enter", ctrlKey: true});
+        await vi.waitFor(() => expect(notices).toEqual(["agentCommentFailed"]));
+        expect(listComments(editor.state.doc)[0]?.body).toBe("加一点环境描写");
+        expect(comments[0]).toMatchObject({address: "project://chapters/第一章.md", quote: "天色将晚", body: "加一点环境描写"});
+        await type(popover()!, "只加一笔环境");
+        keyDown(popover()!.querySelector("textarea")!, {key: "Enter", ctrlKey: true});
+        await vi.waitFor(() => expect(popover()).toBeNull());
+        expect(listComments(editor.state.doc)).toHaveLength(1);
+        expect(listComments(editor.state.doc)[0]?.body).toBe("只加一笔环境");
+        expect(comments[1]?.id).toBe(comments[0]?.id);
+    });
+
+    it("取消给 Agent 的批注不写正文、不追加草稿", async () => {
+        const execute = vi.fn(async () => ({ok: true as const, value: null}));
+        const {editor, wrapper} = harness("天色将晚。\n", {menus: {execute}});
+        editor.commands.setTextSelection(find(editor, "天色将晚"));
+        wrapper.vm.beginAdd(true);
+        await vi.waitFor(() => expect(popover()?.querySelector("textarea")).not.toBeNull());
+        await type(popover()!, "还没确定");
+        keyDown(popover()!.querySelector("textarea")!, {key: "Escape"});
+        await vi.waitFor(() => expect(popover()).toBeNull());
+        expect(listComments(editor.state.doc)).toEqual([]);
+        expect(execute).not.toHaveBeenCalled();
+    });
+});
 
 describe("打开与收起（输出 30、38）", () => {
     it("按住 Ctrl 把鼠标停在批注上立刻弹出“看”卡片，写着意见与“第 i 条，共 n 条”；不按 Ctrl 的悬停与停在没有批注的字上不弹", async () => {
