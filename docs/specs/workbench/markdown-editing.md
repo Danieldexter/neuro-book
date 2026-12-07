@@ -35,6 +35,10 @@ owners:
 - **属性**：frontmatter（[`workspace.markdown-dialect`](../workspace/markdown-dialect.md) 输出 22）顶层的一项，有名字与值；**属性面板**：正文上方显示与编辑属性的卡片（输出 39）。
 - 参与者：`nbook.editor`（命令、公开键、菜单位置、设置）、`nbook.markdown` 的 Markdown 控件（画菜单、实现动作）、贡献菜单项的插件。
 
+作品正文的选区菜单提供「＋」用于给 Agent 写批注。确认时保存正文批注，把文件地址、选中原文与意见加入当前对话草稿。普通批注仍只写作品。取消不添加；若加入草稿失败，向作者说明结果，再试同一次操作时不重复写正文。
+
+菜单调用方可等待 `EditorMenus.execute(command, args)` 取得命令结果。`EditorMenus.save(address)` 结算并保存指定的已打开文件，按编辑器原有流程处理保存冲突，返回是否成功。
+
 ## 输入与前置条件
 
 控件句柄（[`workbench.editor`](editor.md) 的控件合同）增加可选字段：

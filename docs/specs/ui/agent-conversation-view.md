@@ -50,6 +50,7 @@ owners:
 - **未读线**：`ctx.dividers.unreadFrom` 指向已加载的一条消息时，含它的那一轮之前画“以下是新消息”，与按天的线区分开（强调色）；同一轮之前两条都有时日子在上。指向的消息不在已加载的消息里时不画，翻到更早一页、它加载进来后才画。视图不因它滚动。原始视图不画这两种线。
 - **角色**：消息的说话者，现在是用户与 Agent；登记在注册表里，为第三种角色预留。
 - **原始视图**：一条消息对应一个块、按时间顺序平铺的调试视图。
+- **输入框上下文**：宿主可通过 `ComposerView.context` 提供一个显示名称和多条 `{id, label, text}`。作者能展开查看并按 id 移除条目。只附上下文也可以发送，宿主收到 `composer.submit` 时把它和输入文字合并为一条消息。
 - **注册表**：各扩展点登记项的集合，内置功能与插件使用同一套登记方式。
 - **渲染器**：注册表中负责把某类数据画出来的登记项。
 - **宿主组件**：宿主或插件登记在注册表里的组件（工具的 `node` 组件与详细内容组件，以及后续的条目、面板、状态栏条目）。它们收到 ctx、服务、界面语言与各自的数据，只通过 action 表达用户意图。
@@ -436,7 +437,7 @@ type AgentSessionListItem = {
 | 会话 | `session.create {profileKey?}`、`session.select {sessionId}`、`session.rename {sessionId, title}`、`session.archive {sessionId}`、`session.restore {sessionId}`、`sessions.query {query}`、`sessions.refresh`、`view.close` |
 | 消息 | `message.copy {messageId}`、`message.editStart {messageId}`、`message.editCancel`、`message.editSubmit {messageId, text}`、`message.retry {messageId}`、`message.branchFrom {messageId}`、`message.resend {messageId}`、`message.dismiss {messageId}`、`branch.switch {messageId, direction}`、`tool.copy {toolCallId}`、`history.loadPrevious`、`history.refresh` |
 | 引用与文件 | `reference.open {target}`、`link.open {href}`、`file.openDiff {path, toolCallId}`、`attachment.open {target}`、`skill.open {name}` |
-| 输入框 | `composer.submit {text, delivery}`（`delivery` 为 `prompt`、`steer` 或 `followup`；附件都写在文字里，不另带）、`composer.stop`（可带 `clearQueue: true`）、`composer.draftChanged {text}`、`composer.fill {text}`（把一段文字换进输入框，宿主换草稿并加版本）、`composer.attachmentAdded {localId, kind, file}`（`kind` 为 `image` 或 `file`）、`composer.attachmentRetry {localId}`、`composer.attachmentRemoved {localId}`、`command.run {name, argsText}`、`menu.opened {trigger}`、`menu.selected {trigger, id}`（确认了宿主菜单里的一项，标签已经插入；宿主据此做插入之外的事，例如问要不要初始化 Skill） |
+| 输入框 | `composer.submit {text, delivery}`（`delivery` 为 `prompt`、`steer` 或 `followup`；附件都写在文字里，不另带）、`composer.stop`（可带 `clearQueue: true`）、`composer.draftChanged {text}`、`composer.fill {text}`（把一段文字换进输入框，宿主换草稿并加版本）、`composer.attachmentAdded {localId, kind, file}`（`kind` 为 `image` 或 `file`）、`composer.attachmentRetry {localId}`、`composer.attachmentRemoved {localId}`、`composer.contextRemoved {id}`、`command.run {name, argsText}`、`menu.opened {trigger}`、`menu.selected {trigger, id}`（确认了宿主菜单里的一项，标签已经插入；宿主据此做插入之外的事，例如问要不要初始化 Skill） |
 | 运行设置 | `mode.set {mode}`、`model.set {modelKey}`、`thinking.set {level}`、`model.manage`、`runtime.reset` |
 | 审批与提问 | `input.submit {batchKey, resolutions, sessionId?}`（`batchKey` 是事项 id，一个事项一条；`resolutions` 是 `{kind: "approval", decision, note?}` 或 `{kind: "question", answer: {text, data}}`；`sessionId` 是事项所在的会话，带 `source` 的事项提交时有）、`input.cancelRun`、`input.resync`、`wizard.state {state}`（向导的界面状态，宿主放回 `ctx.wizardState`）、`dock.state {state}`（停靠区的界面状态，宿主放回 `ctx.dockState`）、（planned）`interaction.dismissExpired {id}`（收起过期的占位） |
 | 中断与排队 | `run.continue`、`queued.edit {id}`、`queued.remove {id}` |
