@@ -63,6 +63,8 @@ e2e 打开文件时等到活动标签真是这个文件，不凭一次 `aria-exp
 
 **e2e 测失去指针捕获要先让捕获生效。** `setPointerCapture` 与 `releasePointerCapture` 都在下一个指针事件时才生效：过了起拖门槛不再动就释放，捕获根本没到位，浏览器不派发 `lostpointercapture`；用例只靠 Chrome 在布局变化后补发的移动碰巧通过，负载高时才失败。先移动一下再释放，释放之后再移动一下让事件派发出来。
 
+跨平台快捷键用 Playwright 的 `ControlOrMeta`，包括多选时的 `click({modifiers: ["ControlOrMeta"]})`。macOS 上 Control 加单击会打开右键菜单，后续点击可能被菜单挡住。
+
 **e2e 里用键盘选字之后，先等选区同步再按快捷键、粘贴或打字。** ProseMirror 经 `selectionchange` 异步同步选区，机器忙时它还停在上一个字：粘贴只换掉前四个字，快捷键对着只选了一个字的选区，用例偶发失败。先等 `window.getSelection().toString().length` 等于要选的字数，再等两帧（w00025 t22，`markdown-comments.e2e.ts` 的 `syncedSelection`）。
 
 **e2e 里的输入法。** CDP 的 `Input.imeSetComposition` 不替换选区：有选区时组字文字插在选区前面，选区原样还在；带 `replacementStart`、`replacementEnd` 时它们是相对光标的字符偏移，会把选区之外的字一起换掉。它能验证“组字不弹别的东西”，`Input.insertText` 能验证“一次提交一段字会替换选区”；选中一段文字后直接用输入法替换，要真人用系统输入法试，证据记为“未验证”，不拿 CDP 的组字冒充（w00025 t22）。

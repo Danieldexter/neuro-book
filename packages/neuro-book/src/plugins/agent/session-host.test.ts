@@ -31,7 +31,7 @@ import type {AgentConversationContext, AssistantMessageView, ComposerModelView, 
 
 import {EVENT_INLINE_BYTES} from "./backend/frames";
 import {noticeSummary} from "./shared/remote";
-import type {RemoteFrame} from "./shared/remote";
+import type {ListedSession, RemoteFrame} from "./shared/remote";
 import {MAIN_PROFILE} from "./shared/contracts";
 import {AGENT_MODES_EXTENSION} from "./shared/permissions";
 import type {Rule} from "./shared/permissions";
@@ -2615,6 +2615,21 @@ describe("子代理（w00032 t14）", () => {
         expect(first?.kind === "user" && first.author).toMatchObject({icon: "i-lucide-feather"});
         // 父 Agent 发来的话不是用户说的：上方向键翻不到。
         expect(h.ctx().composer.recall).not.toContain("改人物卡");
+    });
+
+    test("侧轨、会话面板和最近会话都按整个会话树最近一次活动排序", async () => {
+        const entry = (id: string, lastActivityAt: number, parent?: string): ListedSession => ({
+            id, lastActivityAt, ...(parent === undefined ? {} : {parent}), profile: PROFILE,
+            title: id, description: null, archived: false, background: false, createdAt: 0, throughSeq: 0, turns: 0,
+        });
+        const entries = [entry("other", 30), entry("grandchild", 40, "child"), entry("root", 10), entry("child", 20, "root")];
+        const remote = {list: async () => ({ok: true as const, value: entries})};
+        const list = createSessionList({remote, project: null, profileEntries: () => [], activity: () => [], failed: code => code, now: () => 0});
+        const recent = createRecentSessions({remote, project: null});
+        await Promise.all([list.refresh(), recent.refresh()]);
+        expect(list.roots.value.map(row => row.id)).toEqual(["root", "other"]);
+        expect(list.items.value.filter(row => row.parentId === undefined).map(row => [row.id, row.updatedAt])).toEqual([["root", 40], ["other", 30]]);
+        expect(recent.sessions.value.map(row => [row.id, row.at])).toEqual([["root", 40], ["other", 30]]);
     });
 
     test("会话面板：子会话带父会话、父会话带个数；搜索命中子会话时上级弱化列出；状态栏按会话树数运行中", async () => {

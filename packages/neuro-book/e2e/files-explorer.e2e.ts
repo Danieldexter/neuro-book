@@ -163,7 +163,10 @@ async function open(page: Page, bound = true): Promise<void> {
 async function sampleFolderMotion(page: Page, folder: string) {
     return page.evaluateHandle((folder) => {
         const tree = document.querySelector<HTMLElement>("[data-tree]")!;
-        const samples: Array<{overlap: number; pair: string[]; fading: boolean; children: number; scrollTop: number}> = [];
+        const parent = tree.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(folder)}"]`)!;
+        const next = parent.nextElementSibling as HTMLElement | null;
+        const oldTop = next?.getBoundingClientRect().top ?? 0;
+        const samples: Array<{overlap: number; pair: string[]; fading: boolean; followingOffset: number; children: number; scrollTop: number}> = [];
         let request: number;
         function sample(): void {
             const viewport = tree.getBoundingClientRect();
@@ -193,7 +196,8 @@ async function sampleFolderMotion(page: Page, folder: string) {
                     }
                 }
             }
-            samples.push({overlap, pair, fading: children.some((child) => child.opacity < 1), children: children.length, scrollTop: tree.scrollTop});
+            const following = boxes.find(box => box.id === next?.dataset.treeRow);
+            samples.push({overlap, pair, fading: children.some((child) => child.opacity < 1), followingOffset: following ? following.top - oldTop : 0, children: children.length, scrollTop: tree.scrollTop});
             request = requestAnimationFrame(sample);
         }
         request = requestAnimationFrame(sample);
@@ -271,7 +275,10 @@ test("项目根是作品名、标题行五个动作；目录开合子项不盖�
     for (const {folder, opening, samples} of motions) {
         expect(samples.some((sample) => sample.fading), `${folder} ${String(opening)} 保留淡入淡出`).toBe(true);
         expect(samples.filter((sample) => sample.overlap > 0.5), `${folder} ${String(opening)} 子项与相邻行不重叠`).toEqual([]);
-        if (folder.endsWith(".binder")) expect(samples.every((sample) => sample.scrollTop > 0), "长活页夹的每个采样帧都已滚动").toBe(true);
+        if (folder.endsWith(".binder")) {
+            expect(samples.every((sample) => sample.scrollTop > 0), "长活页夹的每个采样帧都已滚动").toBe(true);
+            if (opening) expect(samples.some(sample => sample.followingOffset > 1), "展开时原先可见的相邻行滑出视口").toBe(true);
+        }
     }
 
     const binder = "project://manuscripts.binder";
@@ -438,7 +445,7 @@ test("命令面板执行资源管理器的命令：全部收起", async ({page})
     await open(page);
     if (await item(page, "project://ops").getAttribute("aria-expanded") !== "true") await item(page, "project://ops").click();
     await expect(item(page, "project://ops/keep.md")).toBeVisible();
-    await page.keyboard.press("Control+Shift+P");
+    await page.keyboard.press("ControlOrMeta+Shift+P");
     const palette = page.getByRole("combobox", {name: "输入命令，或输入 : 跳到某一行"});
     await expect(palette).toBeFocused();
     await page.keyboard.type("全部收起");
@@ -517,7 +524,7 @@ test("只用键盘：创建内容、修改展示名、加入清单、上移，�
     await menuByKeyboard(page, "修改展示名与图标");
     const title = page.getByRole("dialog").locator("[data-explorer-display-title] input, input[data-explorer-display-title]").first();
     await expect(title).toBeFocused();
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("艾丽斯");
     for (let step = 0; step < 6 && !((await focused(page).textContent())?.includes("保存") ?? false); step += 1) await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
@@ -546,7 +553,7 @@ test("只用键盘：F2 改名（Escape 取消不写）、Delete 删除（确认
     await expect(input).toBeFocused();
     // 输入框里的 Delete 与剪切快捷键属于输入框：不删文件，也不改文件剪贴板。
     await page.keyboard.press("Delete");
-    await page.keyboard.press("Control+X");
+    await page.keyboard.press("ControlOrMeta+X");
     await page.keyboard.press("Escape");
     await expect(input).toHaveCount(0);
     await expect(tree(page)).toBeFocused();
@@ -560,7 +567,7 @@ test("只用键盘：F2 改名（Escape 取消不写）、Delete 删除（确认
 
     await page.keyboard.press("F2");
     await expect(input).toBeFocused();
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("new.md");
     await page.keyboard.press("Enter");
     await expect.poll(() => exists(join(projectDir, "ops", "new.md"))).toBe(true);
@@ -607,7 +614,7 @@ test("工具栏新建（验收 29）：输入行出现在选中的目录里、�
     expect(Math.abs(looks.gapTop)).toBeLessThanOrEqual(1);
     expect(Math.abs(looks.left)).toBeLessThanOrEqual(1);
     expect(Math.abs(looks.right)).toBeLessThanOrEqual(1);
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("fresh.md");
     await page.keyboard.press("Enter");
     await expect.poll(() => exists(join(projectDir, "ops", "fresh.md"))).toBe(true);
@@ -774,6 +781,9 @@ test("行的样子与设置（验收 21、23、29）：中文数字排序、内�
     // 选中按树有没有焦点分两种：焦点到编辑区后换成灰底与普通字色，回到树里换回强调色（验收 29）。
     const paint = () => item(page, "project://卷").evaluate((row) => ({background: getComputedStyle(row).backgroundColor, color: getComputedStyle(row).color}));
     await expect(tree(page)).toBeFocused();
+    await item(page, "project://卷").evaluate(async row => {
+        await Promise.all(row.getAnimations().map(animation => animation.finished));
+    });
     const focused = await paint();
     await page.locator("[data-editor-group-active]").click();
     await expect(tree(page)).not.toBeFocused();
@@ -788,12 +798,11 @@ test("行的样子与设置（验收 21、23、29）：中文数字排序、内�
     await page.locator('[data-panel-tab="view:nbook.explorer"]').click({button: "right"});
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
-    const covered = await menu.getByRole("menuitem").evaluateAll((items) => items.filter((entry) => {
+    await expect.poll(() => menu.getByRole("menuitem").evaluateAll(items => items.flatMap(entry => {
         const box = entry.getBoundingClientRect();
         const top = document.elementFromPoint(box.left + 12, box.top + box.height / 2);
-        return top === null || !entry.contains(top);
-    }).length);
-    expect(covered).toBe(0);
+        return entry.contains(top) ? [] : [{item: entry.textContent, covering: top?.outerHTML.slice(0, 160)}];
+    }))).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
 
@@ -1282,7 +1291,7 @@ test.describe("右键菜单的贡献项（docs/specs/workbench/files-explorer.md
         await expect(page.getByText(`收到 ${JSON.stringify({from: "explorer"})}`)).toBeVisible();
 
         // a.md 与 b.txt 一起选中后右键：后缀不全匹配，只对 .md 的项不出现。
-        await item(page, "project://a.md").click({modifiers: ["Control"]});
+        await item(page, "project://a.md").click({modifiers: ["ControlOrMeta"]});
         await item(page, "project://b.txt").click({button: "right"});
         await expect(page.getByRole("menu")).toBeVisible();
         expect(await entries(page)).not.toContain("测试右键项");

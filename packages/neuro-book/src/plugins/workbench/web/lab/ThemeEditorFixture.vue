@@ -36,7 +36,14 @@ const THEME: UserTheme = {
 /** 对比度有不合格项的一套：弱化文字太淡。 */
 const FAILING: UserTheme = {...THEME, declaration: {...THEME.declaration, light: {...THEME.declaration.light, colors: {...THEME.declaration.light.colors, "--text-muted": "#dcd2bd"}}}};
 
-/** 带图标覆盖、工作态场景和一个没发布的提供者的一套（素材文件在 Lab 里读不到：预览位置是空的，行与控件照常）。 */
+const assets = new Map([
+    [`${"a".repeat(64)}.webp`, new URL("../../../theme-study/assets/study-day.webp", import.meta.url).href],
+    [`${"b".repeat(64)}.webp`, new URL("../../../theme-study/assets/study-day-working.webp", import.meta.url).href],
+    [`${"c".repeat(64)}.svg`, new URL("../../../theme-study/assets/icons/files.svg", import.meta.url).href],
+    [`${"d".repeat(64)}.svg`, new URL("../../../theme-study/assets/icons/book-open-text.svg", import.meta.url).href],
+]);
+
+/** 带图标覆盖、工作态场景和一个没发布的提供者的一套。 */
 const WITH_ASSETS: UserTheme = {
     ...THEME,
     declaration: {
@@ -54,7 +61,7 @@ const catalog = new ThemeCatalog([], () => null, () => undefined);
 const store = createLabUserThemes(themes, base !== "loading");
 
 const scope = effectScope();
-const model = scope.run(() => new ThemeEditorModel({store, catalog, baseColors, newId: () => crypto.randomUUID(), currentAppearance: () => "light"})) as ThemeEditorModel;
+const model = scope.run(() => new ThemeEditorModel({store, catalog, baseColors, assetUrl: name => assets.get(name) ?? null, newId: () => crypto.randomUUID(), currentAppearance: () => "light"})) as ThemeEditorModel;
 model.section.value = SECTIONS[base] ?? "basic";
 if (base === "dark") model.appearance.value = "dark";
 onBeforeUnmount(() => scope.stop());

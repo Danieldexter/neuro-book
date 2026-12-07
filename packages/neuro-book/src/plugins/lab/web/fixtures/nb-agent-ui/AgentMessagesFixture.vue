@@ -8,7 +8,7 @@
  */
 import {AgentMessages} from "@notnotype/nb-agent-ui/vue";
 import type {MessagesSegmentPlacement} from "@notnotype/nb-agent-ui/vue";
-import {computed, nextTick, ref} from "vue";
+import {computed, nextTick, onMounted, onUnmounted, ref} from "vue";
 
 import {useLabSubject, type LabFixtureProps} from "../../lab-subject";
 import {agentSceneLocale, provideAgentSceneText} from "./agent-text";
@@ -20,10 +20,19 @@ const subject = useLabSubject<typeof AgentMessages>(() => props.input, ["open-co
 
 const docked = computed(() => props.scene.startsWith("docked"));
 const expanded = computed(() => props.input?.props?.expanded === true);
+const stage = ref<HTMLElement | null>(null);
+const stageWidth = ref(Infinity);
+let observer: ResizeObserver | undefined;
+onMounted(() => {
+    if (!stage.value) return;
+    observer = new ResizeObserver(([entry]) => { if (entry) stageWidth.value = entry.contentRect.width; });
+    observer.observe(stage.value);
+});
+onUnmounted(() => observer?.disconnect());
 const railWidth = computed(() => {
     if (!expanded.value) return 48;
     const match = /-(200|420)(?:-|$)/u.exec(props.scene);
-    return match === null ? 300 : Number(match[1]);
+    return Math.min(stageWidth.value, match === null ? 300 : Number(match[1]));
 });
 
 const mainEl = ref<HTMLElement | null>(null);
@@ -43,7 +52,7 @@ async function showList(tab: "bot" | "sessions"): Promise<void> {
 </script>
 
 <template>
-    <div class="flex h-[520px] max-w-full" :class="props.scene.includes('390') ? 'w-[390px]' : props.scene.startsWith('docked') ? 'w-[720px]' : 'w-[480px]'" :style="props.scene.includes('short') ? {height: '300px'} : undefined">
+    <div ref="stage" class="flex h-[520px] max-w-full" :class="props.scene.includes('390') ? 'w-[390px]' : props.scene.startsWith('docked') ? 'w-[720px]' : 'w-[480px]'" :style="props.scene.includes('short') ? {height: '300px'} : undefined">
         <AgentMessages ref="frameRef" data-lab-subject class="min-w-0 flex-1" v-bind="{...subject.bindings.value, ...(placement === undefined ? {} : {placement})}" @show-list="showList" @toggle-expanded="subject.write('props', 'expanded', !expanded)">
             <div class="grid h-full place-items-center text-sm text-[var(--text-muted)]">聊天区（AgentConversationView）</div>
             <template #sessions>

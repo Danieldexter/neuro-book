@@ -387,6 +387,8 @@ const expanding = new Set<string>();
 function finishFolderMotion(): void {
     const motion = folderMotion.value;
     if (motion === null) return;
+    if (movingTimer !== null) clearTimeout(movingTimer);
+    movingTimer = null;
     for (const element of motion.leaving) element.style.visibility = "hidden";
     for (const animation of motion.animations) animation.cancel();
     folderMotion.value = null;
@@ -439,7 +441,8 @@ watch(() => props.rows, (rows, previous) => {
     void nextTick(() => {
         if (folderMotion.value !== motion) return;
         const height = rowHeight.value;
-        const distance = size * height;
+        // 裁剪与让位只走到视口外一行。未挂载的章节不占用可见动画的时间。
+        const distance = Math.min(size * height, Math.max(height, element.scrollTop + element.clientHeight - index * height + height));
         const timing: KeyframeAnimationOptions = {duration, easing, fill: "both"};
         const leaving = new Set(motion.leaving);
         for (const rowElement of element.querySelectorAll<HTMLElement>(".nb-virtual-tree__row")) {
@@ -452,8 +455,11 @@ watch(() => props.rows, (rows, previous) => {
                 const folded = {transform: `translateY(-${String(height)}px)`, opacity: 0, clipPath: `inset(${String(height - offset)}px 0 ${String(offset)}px 0)`};
                 const unfolded = {transform: "translateY(0)", opacity: getComputedStyle(rowElement).opacity, clipPath: `inset(${String(-offset)}px 0 ${String(offset + height - distance)}px 0)`};
                 motion.animations.push(rowElement.animate(opening ? [folded, unfolded] : [unfolded, folded], timing));
-            } else if (motion.following.has(id) && !leaving.has(rowElement)) {
-                motion.animations.push(rowElement.animate([{transform: `translateY(${String(-change * height)}px)`}, {transform: "translateY(0)"}], timing));
+            } else if (motion.following.has(id)) {
+                // 离场行还在旧位置，留下的行已经排到了新位置。
+                const start = opening ? (leaving.has(rowElement) ? 0 : -size * height) : distance;
+                const end = opening ? start + distance : 0;
+                motion.animations.push(rowElement.animate([{transform: `translateY(${start}px)`}, {transform: `translateY(${end}px)`}], timing));
             }
         }
     });
@@ -584,7 +590,7 @@ const onRowLeave = (element: Element): void => {
     const rowElement = element as HTMLElement;
     const id = rowElement.dataset.treeRow;
     const motion = folderMotion.value;
-    if (id !== undefined && motion !== null && !motion.opening && motion.children.has(id)) {
+    if (id !== undefined && motion !== null && (motion.opening ? motion.following.has(id) : motion.children.has(id))) {
         rowElement.inert = true;
         motion.leaving.push(rowElement);
     } else if (motion !== null || (id !== undefined && vanishing.has(id))) {

@@ -295,6 +295,8 @@ let resolveInitial: (snapshot: DeskSnapshot) => void = () => undefined;
 const whenDeskInitial = new Promise<DeskSnapshot>((resolve) => {
     resolveInitial = resolve;
 });
+const sceneLifetime = new AbortController();
+const SWITCH_SIGNAL = sceneLifetime.signal;
 const readyWaiters: Array<() => void> = [];
 const landWaiters: Array<() => void> = [];
 
@@ -305,6 +307,7 @@ function onDeskReady(): void {
     firstReady = false;
     // 首屏的样子（存过盘的）交给导演，它才开始。
     void desk.value?.snapshotSaved().then((initial) => {
+        if (SWITCH_SIGNAL.aborted) return;
         deskInitial = initial;
         resolveInitial(initial);
         actOne.director.prime(initial);
@@ -1095,6 +1098,7 @@ async function restoreDesk(state: DeskSnapshot, signal: AbortSignal): Promise<vo
 
 async function captureDesk(): Promise<DeskSnapshot> {
     const saved = await desk.value?.snapshotSaved();
+    SWITCH_SIGNAL.throwIfAborted();
     if (saved === undefined) throw new Error("工作台不在，记不下样子");
     return saved;
 }
@@ -2001,8 +2005,9 @@ function putCaption(state: CaptionState): void {
     handoff.value = state.handoff;
 }
 
-/** 换幕时的等待不随某一拍打断（换幕本身排队，见 `switchAct`）。 */
-const SWITCH_SIGNAL = new AbortController().signal;
+function reportSceneError(action: string, error: unknown): void {
+    if (!(error instanceof Interrupted)) console.error(`[homepage] ${action}`, error);
+}
 
 /** 第二幕起头的样子：首屏的布局与标签，第五章换成第二幕的（带属性、又往下写了一段），设定里多一页灰塔（`actTwoFiles`）。 */
 function actTwoStart(): DeskSnapshot {
@@ -2109,6 +2114,7 @@ async function returnToAct(from: ActId, target: 1 | 2): Promise<void> {
  * 按此刻的 `act` 换幕。一次换完才排下一次；排到时幕已经换回去了（滚过分界又滚回来），什么都不换，收起的字幕放出来、停下的那一幕接着演。
  */
 async function switchAct(): Promise<void> {
+    SWITCH_SIGNAL.throwIfAborted();
     const target = act.value;
     const from = shownAct.value;
     if (target > from && (target === 2 || target === 4)) await enterAct(from, target);
@@ -2125,7 +2131,7 @@ function queueSwitch(): void {
     live.value = 0;
     captionsReady.value = false;
     landingRun?.abort();
-    switchChain = switchChain.then(switchAct, switchAct).catch((error: unknown) => console.error("[homepage] 换幕", error));
+    switchChain = switchChain.then(switchAct).catch((error: unknown) => reportSceneError("换幕", error));
 }
 watch(act, queueSwitch);
 
@@ -2137,7 +2143,9 @@ watch(act, queueSwitch);
  * （`landingRun`：镜头往回拉时印还压在工作台的位置上，等这一段走完就会悬在首屏上）。
  */
 async function landActOne(): Promise<void> {
+    SWITCH_SIGNAL.throwIfAborted();
     if (wide.value) await whenDeskInitial;
+    SWITCH_SIGNAL.throwIfAborted();
     if (!stillLanding() || !wide.value) {
         settleLanding();
         return;
@@ -2190,7 +2198,7 @@ function settleLanding(): void {
 function queueLanding(): void {
     // 同一次刷新里就收起字幕：拉回去再落地时，眉题不该在落印之前先显一下。
     captionsReady.value = false;
-    switchChain = switchChain.then(landActOne, landActOne).catch((error: unknown) => console.error("[homepage] 落到第一幕", error));
+    switchChain = switchChain.then(landActOne).catch((error: unknown) => reportSceneError("落到第一幕", error));
 }
 watch(landed, (now) => {
     if (now) {
@@ -2296,6 +2304,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    sceneLifetime.abort(new Interrupted());
+    landingRun?.abort();
     actOne.dispose();
     actTwo.dispose();
     actFour.dispose();

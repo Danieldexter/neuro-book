@@ -23,6 +23,8 @@ export type StreamScrollOptions = {
     content: Ref<HTMLElement | null>;
     /** 滚到接近顶部、或内容不足一屏时调用；要不要加载更早的内容由调用方决定。 */
     onNearTop: () => void;
+    /** 顶层子元素按 DOM 顺序纵向排列且不重叠时，可省去视口前的几何读取。 */
+    orderedRoot?: (content: HTMLElement) => boolean;
 };
 
 export type StreamScroll = {
@@ -74,7 +76,7 @@ export function useStreamScroll(options: StreamScrollOptions): StreamScroll {
         if (found === null) {
             return;
         }
-        const anchor = findReadingAnchor(found.content, found.scroller.getBoundingClientRect().top);
+        const anchor = findReadingAnchor(found.content, found.scroller.getBoundingClientRect().top, options.orderedRoot?.(found.content) === true);
         reading = anchor === null ? [] : anchorCandidates(anchor, found.content, found.scroller);
     }
 
@@ -228,12 +230,26 @@ export function useStreamScroll(options: StreamScrollOptions): StreamScroll {
  * 取最深的而不是第一个完整露出的：同一个容器里、锚点前面插入的内容（例如开头不完整的一组补上了它的第一项）
  * 也会把它推下去，校正时一并算进去。
  */
-function findReadingAnchor(root: Element, viewportTop: number): Element | null {
+function findReadingAnchor(root: Element, viewportTop: number, orderedRoot: boolean): Element | null {
     let anchor: Element | null = null;
     let parent = root;
     for (let depth = 0; depth < MAX_ANCHOR_DEPTH; depth += 1) {
         let next: Element | null = null;
-        for (const child of parent.children) {
+        const siblings = parent.children;
+        let first = 0;
+        if (depth === 0 && orderedRoot) {
+            let end = siblings.length;
+            while (first < end) {
+                const middle = Math.floor((first + end) / 2);
+                const rect = siblings[middle]!.getBoundingClientRect();
+                // 隐藏行没有可比较的坐标。已排除的前缀仍然有效，从那里顺扫。
+                if (rect.height <= 0) break;
+                if (rect.bottom <= viewportTop) first = middle + 1;
+                else end = middle;
+            }
+        }
+        for (let index = first; index < siblings.length; index++) {
+            const child = siblings[index]!;
             const rect = child.getBoundingClientRect();
             if (rect.height > 0 && rect.bottom > viewportTop && getComputedStyle(child).overflowAnchor !== "none") {
                 next = child;

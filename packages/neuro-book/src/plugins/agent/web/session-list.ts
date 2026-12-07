@@ -9,10 +9,11 @@ import type {ComputedRef, Ref} from "vue";
 import type {AgentSessionListItem, SessionPanelFilter} from "@notnotype/nb-agent-ui";
 import type {RemoteClient} from "@notnotype/nb-runtime/remote";
 
-import type {SessionIndexEntry} from "@notnotype/nb-harness/kernel/contracts";
 
 import type {ProfileEntry} from "../shared/contracts";
 import type {ActivityItem, agentSessionsContract, ListedSession} from "../shared/remote";
+
+type SessionLister = Pick<RemoteClient<typeof agentSessionsContract>, "list">;
 
 export interface SessionListStore {
     readonly items: ComputedRef<readonly AgentSessionListItem[]>;
@@ -35,8 +36,33 @@ export interface SessionListStore {
     refresh(): Promise<void>;
 }
 
+/** 作品和归档筛选可能只返回部分子树。由根遍历，逆序时每个孩子都先于父会话。 */
+function sessionTree(entries: readonly ListedSession[]) {
+    const children = new Map<string, ListedSession[]>();
+    const roots = entries.filter(entry => entry.parent === undefined);
+    for (const entry of entries) {
+        if (entry.parent === undefined) continue;
+        const siblings = children.get(entry.parent);
+        if (siblings) siblings.push(entry);
+        else children.set(entry.parent, [entry]);
+    }
+    const order = [...roots];
+    for (const parent of order) {
+        for (const child of children.get(parent.id) ?? []) order.push(child);
+    }
+    const latest = new Map<string, number>();
+    for (let i = order.length - 1; i >= 0; i--) {
+        const entry = order[i]!;
+        const at = Math.max(entry.lastActivityAt, latest.get(entry.id) ?? entry.lastActivityAt);
+        latest.set(entry.id, at);
+        if (entry.parent !== undefined) latest.set(entry.parent, Math.max(at, latest.get(entry.parent) ?? at));
+    }
+    const sorted = entries.filter(entry => latest.has(entry.id)).sort((a, b) => latest.get(b.id)! - latest.get(a.id)!);
+    return {order, sorted, children, latest};
+}
+
 export function createSessionList(options: {
-    readonly remote: RemoteClient<typeof agentSessionsContract>;
+    readonly remote: SessionLister;
     readonly project: string | null;
     readonly profileEntries: () => readonly ProfileEntry[];
     readonly activity: () => readonly ActivityItem[];
@@ -75,63 +101,49 @@ export function createSessionList(options: {
      * 子会话挂在父会话下（conversation.md 输出 3 的子会话部分）：个数与“子代理等你处理”按未过滤的会话算；过滤命中子会话时把它的祖先一并
      * 交进来、标 `dimmed`；父会话的时间取自身与后代中最新的，跟着最新的子代理排到前面。
      */
-    const roots = computed(() =>
-        entries.value
-            .filter((entry) => !entry.archived && entry.parent === undefined)
-            .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
-            .map((entry) => {
-                const icon = profileById.value.get(entry.profile)?.icon;
-                return {id: entry.id, title: entry.title ?? "", ...(icon === undefined ? {} : {icon})};
-            }));
-
-    const items = computed<readonly AgentSessionListItem[]>(() => {
-        const activity = new Map(options.activity().map((item) => [item.id, item.state]));
+    const tree = computed(() => sessionTree(entries.value));
+    const roots = computed(() => tree.value.sorted.filter(entry => !entry.archived && entry.parent === undefined).map(entry => {
+        const icon = profileById.value.get(entry.profile)?.icon;
+        return {id: entry.id, title: entry.title ?? "", ...(icon === undefined ? {} : {icon})};
+    }));
+    const filtered = computed(() => {
+        const {order, sorted} = tree.value;
         const needle = query.value.trim().toLowerCase();
-        const all = entries.value;
-        const byId = new Map(all.map((entry) => [entry.id, entry]));
-        const children = new Map<string, string[]>();
-        for (const entry of all) if (entry.parent !== undefined && byId.has(entry.parent)) children.set(entry.parent, [...(children.get(entry.parent) ?? []), entry.id]);
-        const descendants = (id: string, seen = new Set<string>()): string[] => (children.get(id) ?? []).filter((child) => !seen.has(child) && seen.add(child)).flatMap((child) => [child, ...descendants(child, seen)]);
-        // 服务端按归档状态和作品范围取列表，可能只返回树的一部分（conversation.md 输出 38）。
-        const hidden = new Set(all
-            .filter((entry) => entry.parent !== undefined && !byId.has(entry.parent))
-            .flatMap((entry) => [entry.id, ...descendants(entry.id)]));
-        const matches = (entry: SessionIndexEntry) => (selectedProfiles.value.size === 0 || selectedProfiles.value.has(entry.profile))
-            && (needle === "" || `${entry.title ?? ""}\n${entry.description ?? ""}`.toLowerCase().includes(needle));
-        const matched = new Set(all.filter((entry) => !hidden.has(entry.id) && matches(entry)).map((entry) => entry.id));
-        // 命中的会话的祖先也列出（弱化）：子会话不会脱离父会话单独出现。
+        const matched = new Set(order.filter(entry =>
+            (selectedProfiles.value.size === 0 || selectedProfiles.value.has(entry.profile)) &&
+            (needle === "" || `${entry.title ?? ""}\n${entry.description ?? ""}`.toLowerCase().includes(needle)),
+        ).map(entry => entry.id));
         const listed = new Set(matched);
-        for (const id of matched) {
-            const seen = new Set<string>();
-            for (let parent = byId.get(id)?.parent; parent !== undefined && byId.has(parent) && !seen.has(parent); parent = byId.get(parent)?.parent) {
-                seen.add(parent);
-                listed.add(parent);
-            }
+        for (let i = order.length - 1; i >= 0; i--) {
+            const entry = order[i]!;
+            if (entry.parent !== undefined && listed.has(entry.id)) listed.add(entry.parent);
         }
-        return all
-            .filter((entry) => listed.has(entry.id))
-            .map((entry): AgentSessionListItem => {
-                const profile = profileById.value.get(entry.profile);
-                const below = descendants(entry.id);
-                const latest = Math.max(entry.lastActivityAt, ...below.map((id) => byId.get(id)?.lastActivityAt ?? 0));
-                const kids = children.get(entry.id)?.length ?? 0;
-                return {
-                    id: entry.id,
-                    title: entry.title ?? "",
-                    ...(entry.description === null ? {} : {description: entry.description}),
-                    updatedAt: latest,
-                    status: listStatus(activity.get(entry.id)),
-                    ...(profile?.icon === undefined ? {} : {icon: profile.icon}),
-                    iconTitle: profile?.name ?? entry.profile,
-                    ...(entry.archived ? {archived: true} : {}),
-                    ...(entry.parent === undefined ? {} : {parentId: entry.parent}),
-                    ...(kids === 0 ? {} : {childCount: kids}),
-                    // 与会话行自己的状态同一个口径：留着只有用户能放行的话也算等你处理（conversation.md 输出 48）。
-                    ...(below.some((id) => listStatus(activity.get(id)) === "waiting") ? {childWaiting: true} : {}),
-                    ...(matched.has(entry.id) ? {} : {dimmed: true}),
-                };
-            })
-            .sort((a, b) => b.updatedAt - a.updatedAt);
+        return {entries: sorted.filter(entry => listed.has(entry.id)), matched};
+    });
+    const items = computed<readonly AgentSessionListItem[]>(() => {
+        const {children, latest, order} = tree.value;
+        const activity = new Map(options.activity().map(item => [item.id, listStatus(item.state)]));
+        const childWaiting = new Set<string>();
+        for (let i = order.length - 1; i >= 0; i--) {
+            const entry = order[i]!;
+            if (entry.parent !== undefined && (activity.get(entry.id) === "waiting" || childWaiting.has(entry.id))) childWaiting.add(entry.parent);
+        }
+        return filtered.value.entries.map(entry => {
+            const profile = profileById.value.get(entry.profile);
+            const kids = children.get(entry.id)?.length ?? 0;
+            return {
+                id: entry.id, title: entry.title ?? "", updatedAt: latest.get(entry.id)!,
+                status: activity.get(entry.id) ?? "idle",
+                ...(entry.description === null ? {} : {description: entry.description}),
+                ...(profile?.icon === undefined ? {} : {icon: profile.icon}),
+                iconTitle: profile?.name ?? entry.profile,
+                ...(entry.archived ? {archived: true} : {}),
+                ...(entry.parent === undefined ? {} : {parentId: entry.parent}),
+                ...(kids === 0 ? {} : {childCount: kids}),
+                ...(childWaiting.has(entry.id) ? {childWaiting: true} : {}),
+                ...(filtered.value.matched.has(entry.id) ? {} : {dimmed: true}),
+            };
+        });
     });
     const profiles = computed<readonly SessionPanelFilter[]>(() => options.profileEntries().filter((profile) => profile.hidden !== true).map((profile) => ({id: profile.key, label: profile.name, ...(profile.icon === undefined ? {} : {icon: profile.icon}), active: selectedProfiles.value.has(profile.key)})));
 
@@ -184,7 +196,7 @@ export interface RecentSessions {
  * 搜索、Profile 过滤与“显示归档”是用户在面板里的选择，不该改第一屏；面板不开时那份也没人刷新。
  */
 export function createRecentSessions(options: {
-    readonly remote: RemoteClient<typeof agentSessionsContract>;
+    readonly remote: SessionLister;
     readonly project: string | null;
 }): RecentSessions {
     const entries = shallowRef<readonly ListedSession[]>([]);
@@ -197,22 +209,9 @@ export function createRecentSessions(options: {
         if (token === latest && result.ok) entries.value = result.value;
     }
     const sessions = computed(() => {
-        const byId = new Map(entries.value.map((entry) => [entry.id, entry]));
-        const latestOf = new Map<string, number>();
-        // 子会话的活动算到它的顶层祖先上，与会话面板的排序一致。
-        for (const entry of entries.value) {
-            let root = entry;
-            const seen = new Set<string>();
-            while (root.parent !== undefined && byId.has(root.parent) && !seen.has(root.parent)) {
-                seen.add(root.parent);
-                root = byId.get(root.parent)!;
-            }
-            latestOf.set(root.id, Math.max(latestOf.get(root.id) ?? 0, entry.lastActivityAt));
-        }
-        return entries.value
-            .filter((entry) => !entry.archived && entry.parent === undefined)
-            .map((entry): RecentSession => ({id: entry.id, title: entry.title ?? "", at: latestOf.get(entry.id) ?? entry.lastActivityAt}))
-            .sort((a, b) => b.at - a.at);
+        const {sorted, latest} = sessionTree(entries.value);
+        return sorted.filter(entry => !entry.archived && entry.parent === undefined)
+            .map((entry): RecentSession => ({id: entry.id, title: entry.title ?? "", at: latest.get(entry.id)!}));
     });
     return {sessions, refresh};
 }

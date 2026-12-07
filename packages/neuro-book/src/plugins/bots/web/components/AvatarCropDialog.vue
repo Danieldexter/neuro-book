@@ -109,7 +109,7 @@ function onKeydown(event: KeyboardEvent): void {
                 @keydown="onKeydown"
             >
                 <img v-if="source !== null" class="avatar-crop__image" :src="source.url" alt="" draggable="false" :style="imageStyle" data-avatar-crop-image />
-                <span class="avatar-crop__mask" :style="{inset: `${(CROP_STAGE - CROP_VIEWFINDER) / 2}px`}" aria-hidden="true" />
+                <span class="avatar-crop__mask" :style="{'--crop-radius': `${CROP_VIEWFINDER / 2}px`}" aria-hidden="true" />
             </div>
             <div class="avatar-crop__zoom">
                 <span class="i-lucide-zoom-out" aria-hidden="true" />
@@ -151,12 +151,10 @@ function onKeydown(event: KeyboardEvent): void {
     pointer-events: none;
 }
 
-/* 圆外压暗：一圈很宽的外阴影就是遮罩，圆里保持原色；用面色派生，明暗两态都对。 */
 .avatar-crop__mask {
     position: absolute;
-    border-radius: 50%;
-    box-shadow: 0 0 0 200px color-mix(in srgb, var(--bg-main) 62%, transparent);
-    outline: 1px solid color-mix(in srgb, var(--text-main) 40%, transparent);
+    inset: 0;
+    background: radial-gradient(circle, transparent calc(var(--crop-radius) - 0.5px), color-mix(in srgb, var(--text-main) 40%, transparent) var(--crop-radius), color-mix(in srgb, var(--bg-main) 62%, transparent) calc(var(--crop-radius) + 1px));
     pointer-events: none;
 }
 

@@ -30,4 +30,4 @@
 type Props = {model: ThemeEditorModel; transfer: ThemeTransfer};
 ```
 
-文字取自 `nbook.workbench` 的 `themeEditor.icons.*`，经注入的翻译端口。目录由 `scanIconCatalog()` 现读，不经模型。预览地址经 `userThemeAssetUrl`。
+文字取自 `nbook.workbench` 的 `themeEditor.icons.*`，经注入的翻译端口。目录由 `scanIconCatalog()` 现读，不经模型。预览地址由编辑器模型提供，工作台使用 `userThemeAssetUrl`，Lab 使用样例素材。

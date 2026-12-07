@@ -79,7 +79,7 @@ export function failureResponse(failure: {readonly code: string; readonly detail
  * 令牌是读文件的凭据：不写日志、不落盘。
  */
 export interface PreviewTokens {
-    issue(project: string, generation: number, network: boolean): string;
+    issue(project: string, generation: number, network: boolean, ownership?: {signal: AbortSignal; tokens: Set<string>}): string;
     revoke(token: string): void;
     lookup(token: string): PreviewGrant | null;
 }
@@ -92,17 +92,27 @@ export interface PreviewGrant {
 }
 
 export function createPreviewTokens(): PreviewTokens {
-    const tokens = new Map<string, PreviewGrant>();
+    const tokens = new Map<string, {grant: PreviewGrant; detach: () => void}>();
+    function revoke(token: string): void {
+        tokens.get(token)?.detach();
+        tokens.delete(token);
+    }
     return {
-        issue: (project, generation, network) => {
+        issue: (project, generation, network, ownership) => {
             const token = randomBytes(16).toString("hex");
-            tokens.set(token, {project, generation, network});
+            const ended = () => revoke(token);
+            const detach = () => {
+                ownership?.signal.removeEventListener("abort", ended);
+                ownership?.tokens.delete(token);
+            };
+            tokens.set(token, {grant: {project, generation, network}, detach});
+            ownership?.tokens.add(token);
+            ownership?.signal.addEventListener("abort", ended, {once: true});
+            if (ownership?.signal.aborted) revoke(token);
             return token;
         },
-        revoke: (token) => {
-            tokens.delete(token);
-        },
-        lookup: (token) => tokens.get(token) ?? null,
+        revoke,
+        lookup: (token) => tokens.get(token)?.grant ?? null,
     };
 }
 

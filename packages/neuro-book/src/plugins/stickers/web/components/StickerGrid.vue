@@ -211,7 +211,7 @@ defineExpose({afterRemoval: (key: string): string | null => afterRemoval(groups.
 
 .sticker-sheet__drop {
     position: absolute;
-    inset: calc(var(--space-2) * -1);
+    inset: 0;
     display: flex;
     flex-direction: column;
     align-items: center;

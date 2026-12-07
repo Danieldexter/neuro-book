@@ -75,10 +75,12 @@ if (props.files !== null) {
 
 <template>
     <div class="mx-auto min-h-full w-full max-w-[1100px] px-8 py-5 max-[480px]:px-4" data-plot-page="map">
-        <h1 class="mb-4 text-[length:var(--text-lg)] font-medium">{{ text('editorPages.map.title') }}</h1>
+        <header class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <h1 class="text-[length:var(--text-lg)] font-medium">{{ text('editorPages.map.title') }}</h1>
+            <SegmentedControl v-if="props.reads.connection.value !== 'no-project'" size="sm" wrap :aria-label="text('map.mode')" :options="options" v-model="mode" />
+        </header>
         <p v-if="props.reads.connection.value === 'no-project'" role="status" class="text-[length:var(--text-sm)] text-[var(--text-muted)]">{{ text('page.unbound') }}</p>
         <template v-else>
-            <SegmentedControl class="mb-4" size="sm" wrap :aria-label="text('map.mode')" :options="options" v-model="mode" />
             <p v-if="openFailed" role="alert" class="mb-3 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.openFailed') }}</p>
             <p v-if="binder?.error" role="alert" class="mb-3 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.binderFailed') }} <Button size="sm" variant="ghost" @click="props.reads.retry()">{{ text('page.retry') }}</Button></p>
             <IdeaCanvas v-if="mode === 'ideas' && ideas" ref="canvas" :store="ideas" :chapters="chapters" @open="open" />
@@ -90,7 +92,7 @@ if (props.files !== null) {
                         <p>{{ text('map.noChapters') }}</p>
                         <Button class="mt-2" size="sm" variant="ghost" @click="mode = 'lines'">{{ text('map.showLines') }}</Button>
                     </div>
-                    <ContentMapTree v-else :nodes="binder.data.nodes" :counts="ideas?.status.value === 'ready' || ideas?.status.value === 'saving' ? chapterCounts : undefined" @open="open" @add-idea="chapterIdeas($event, true)" @show-ideas="chapterIdeas($event, false)" />
+                    <ContentMapTree v-else :nodes="binder.data.nodes" :counts="ideas?.writable.value ? chapterCounts : undefined" @open="open" @add-idea="chapterIdeas($event, true)" @show-ideas="chapterIdeas($event, false)" />
                 </template>
                 <template v-else>
                     <p v-if="lines?.error" role="alert" class="py-2 text-[length:var(--text-sm)] text-[var(--text-secondary)]">{{ text('map.linesFailed') }} <Button size="sm" variant="ghost" @click="props.reads.retry()">{{ text('page.retry') }}</Button></p>

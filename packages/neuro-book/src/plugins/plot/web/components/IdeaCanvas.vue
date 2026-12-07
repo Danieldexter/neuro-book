@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, nextTick, onMounted, shallowRef, useId, watch} from "vue";
+import {computed, nextTick, onMounted, onScopeDispose, shallowRef, useId, watch} from "vue";
 import {Button, SegmentedControl, Select, Textarea} from "@notnotype/nb-ui/components";
 import type {ContentMapNode, ContentMapTarget} from "../content-map";
 import type {IdeaBoard, IdeaCard, IdeaLink} from "../idea-board";
@@ -8,7 +8,7 @@ import {usePlotText} from "../text";
 const props = defineProps<{store: IdeaBoard; chapters: ReadonlyMap<string, ContentMapNode>}>();
 const emit = defineEmits<{open: [target: ContentMapTarget]}>();
 const text = usePlotText();
-const {board, status, dirty, error} = props.store;
+const {board, status, dirty, error, writable} = props.store;
 const stage = shallowRef<HTMLElement | null>(null);
 const marker = useId();
 const width = 216, height = 140;
@@ -19,7 +19,6 @@ const filter = shallowRef("");
 const source = shallowRef("");
 const confirming = shallowRef(false);
 const active = computed(() => board.value.cards.find(card => card.id === selected.value));
-const writable = computed(() => status.value === "ready" || status.value === "saving");
 const visible = computed(() => board.value.cards.filter(card => !filter.value || card.chapters.includes(filter.value)));
 type Gesture = {kind: "move" | "pan" | "link"; id: string; pointer: number; start: Point; origin: Point; current: Point};
 const gesture = shallowRef<Gesture | null>(null);
@@ -54,17 +53,25 @@ function select(id: string) {
     confirming.value = false;
 }
 function updateCard(id: string, change: Partial<Omit<IdeaCard, "id">>) {
-    props.store.set({...board.value, cards: board.value.cards.map(c => c.id === id ? {...c, ...change} : c)});
+    props.store.set({...board.value, cards: board.value.cards.map(c => c.id === id ? {...c, ...change} : c)}, change.text === undefined ? "immediate" : "after-input");
 }
 function world(client: Point): Point {
     const box = stage.value!.getBoundingClientRect();
     return {x: (client.x - box.left - view.value.x) / view.value.zoom, y: (client.y - box.top - view.value.y) / view.value.zoom};
 }
-function zoomBy(scale: number) {
+function zoomBy(scale: number, anchor?: Point) {
     if (!stage.value) return;
     const v = view.value, next = Math.min(2, Math.max(0.08, v.zoom * scale));
-    const x = stage.value.clientWidth / 2, y = stage.value.clientHeight / 2;
+    const x = anchor?.x ?? stage.value.clientWidth / 2, y = anchor?.y ?? stage.value.clientHeight / 2;
     view.value = {x: x - (x - v.x) * next / v.zoom, y: y - (y - v.y) * next / v.zoom, zoom: next};
+}
+function wheel(event: WheelEvent) {
+    const el = stage.value;
+    if (!el || (!event.ctrlKey && event.target instanceof HTMLTextAreaElement && event.target.scrollHeight > event.target.clientHeight)) return;
+    event.preventDefault();
+    const box = el.getBoundingClientRect();
+    const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1;
+    zoomBy(Math.exp(-event.deltaY * units * 0.0015), {x: event.clientX - box.left - el.clientLeft, y: event.clientY - box.top - el.clientTop});
 }
 function fit() {
     if (!stage.value || !visible.value.length) { view.value = {x: 20, y: 20, zoom: 1}; return; }
@@ -103,7 +110,17 @@ function fromChapter(id: string, create: boolean) {
     if (create) void add(undefined, id);
 }
 defineExpose({fromChapter});
-onMounted(fit);
+function visibilityChanged() {
+    if (document.visibilityState === "hidden") void props.store.flushPending();
+}
+onMounted(() => {
+    fit();
+    document.addEventListener("visibilitychange", visibilityChanged);
+});
+onScopeDispose(() => {
+    document.removeEventListener("visibilitychange", visibilityChanged);
+    void props.store.flushPending();
+});
 watch(() => status.value === "loading", async (loading, previous) => {
     if (!loading && previous) { await nextTick(); fit(); }
 });
@@ -182,6 +199,7 @@ function cardName(id: string) { return board.value.cards.find(c => c.id === id)?
         </div>
         <div v-if="source" class="tools" role="status">{{ text('ideas.pick') }} <Button size="sm" variant="ghost" @click="source = ''">{{ text('ideas.cancel') }}</Button></div>
         <div ref="stage" class="stage" data-idea-stage tabindex="0" :aria-label="text('ideas.title')"
+            :style="{backgroundSize: `${16 * view.zoom}px ${16 * view.zoom}px`, backgroundPosition: `${view.x}px ${view.y}px`}" @wheel="wheel"
             @keydown.esc="source = ''" @pointerdown="begin($event, 'pan')" @pointermove="move" @pointerup="end" @pointercancel="gesture = null" @lostpointercapture="gesture = null"
             @dblclick="add(world({x: $event.clientX, y: $event.clientY}))">
             <p v-if="!visible.length && writable" class="hint">{{ text('ideas.empty') }}</p>

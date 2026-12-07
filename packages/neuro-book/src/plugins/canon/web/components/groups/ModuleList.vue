@@ -150,7 +150,6 @@ const menu = [{id: "edit", label: text("moduleList.edit")}, {id: "remove", label
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 0.125rem 0.25rem;
-    margin-left: -0.25rem;
     border-radius: var(--radius-control);
     text-align: left;
     transition: background var(--motion-fast) var(--ease-layout);
@@ -161,7 +160,6 @@ const menu = [{id: "edit", label: text("moduleList.edit")}, {id: "remove", label
 }
 .module-list__name--plain {
     font-weight: 400;
-    margin-left: 0;
 }
 .module-list__name--empty {
     color: var(--text-muted);
@@ -202,6 +200,9 @@ const menu = [{id: "edit", label: text("moduleList.edit")}, {id: "remove", label
     align-items: center;
     gap: 0.5rem;
     margin-left: auto;
+}
+.module-list--bag .module-list__end {
+    flex-shrink: 0;
 }
 .module-list__cost {
     color: var(--text-secondary);

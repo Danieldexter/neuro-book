@@ -257,7 +257,7 @@ test("HTML 预览：标题栏打开预览；相对引用的样式、图片、字
     await page.locator("[data-editor-group-head]").first().locator("[data-editor-tab-label]").filter({hasText: /^index\.html$/u}).click();
     const code = page.locator("[data-editor-group-active] [data-editor-kind=\"nbook.editor.code\"] .monaco-editor");
     await code.click();
-    await page.keyboard.press("Control+End");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
     await page.keyboard.insertText("<p id=\"added\">新段</p>");
     frame = await previewFrame(page);
     await expect(frame.locator("#added")).toHaveText("新段");

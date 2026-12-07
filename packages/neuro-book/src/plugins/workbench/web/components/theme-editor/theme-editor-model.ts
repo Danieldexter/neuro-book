@@ -24,7 +24,7 @@ import {keepUserAssets, referencedAssetNames} from "./assets";
 import type {CropCss, CropRegion} from "./crop-model";
 import type {UserTheme} from "../../../shared/user-themes";
 import type {CommitResult} from "nbook/shared/store/store";
-import type {ThemeCatalog, ThemeEntry} from "../../themes";
+import {userThemeAssetUrl, type ThemeCatalog, type ThemeEntry} from "../../themes";
 import type {UserThemesStore} from "../../user-themes-store";
 import type {ThemeTransfer} from "./transfer";
 
@@ -40,6 +40,7 @@ export type SeedName = keyof typeof SEED_KEYS;
 
 export interface ThemeEditorEnvironment {
     readonly store: UserThemesStore;
+    readonly assetUrl?: (name: string) => string | null;
     readonly catalog: ThemeCatalog;
     /** 主题包在某个明暗下的缺省配色（`ui/theme/product-themes.ts` 的 `baseColors`）。 */
     readonly baseColors: (base: string, appearance: Appearance) => Readonly<Record<string, string>>;
@@ -105,6 +106,7 @@ export class ThemeEditorModel {
      */
     readonly canClean = computed(() => this.#env.store.state.themes.ready && this.#env.store.state.themes.canSave);
     readonly failure = computed(() => this.#env.store.state.themes.failure);
+    readonly assetUrl: (name: string) => string | null;
 
     /** 当前明暗下生效的配色：主题包缺省盖上声明里写的。 */
     readonly colors = computed((): Readonly<Record<string, string>> => {
@@ -126,6 +128,7 @@ export class ThemeEditorModel {
 
     constructor(env: ThemeEditorEnvironment, state: ThemeEditorState = createEditorState(env.currentAppearance())) {
         this.#env = env;
+        this.assetUrl = env.assetUrl ?? userThemeAssetUrl;
         this.section = state.section;
         this.appearance = state.appearance;
         this.#selectedId = state.selectedId;

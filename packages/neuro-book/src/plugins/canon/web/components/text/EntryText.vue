@@ -655,10 +655,9 @@ const markEscape = (): void => {
 <style scoped>
 .entry-text__empty {
     display: flex;
-    width: calc(100% + 1rem);
+    width: 100%;
     align-items: center;
     gap: 0.5rem;
-    margin-inline: -0.5rem;
     padding: 0.5rem;
     border-radius: var(--radius-control);
     color: var(--text-muted);

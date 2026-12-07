@@ -10,6 +10,7 @@ import type {AuthorAttitude, AuthorGoal} from "nbook/plugins/plot/core/author/go
 import type ReadFailure from "nbook/plugins/plot/web/components/ReadFailure.vue";
 import type PlotSidebar from "nbook/plugins/plot/web/components/PlotSidebar.vue";
 import type ContentMapTree from "nbook/plugins/plot/web/components/ContentMapTree.vue";
+import type RelationComparison from "nbook/plugins/plot/web/components/RelationComparison.vue";
 import type {ContentMapNode} from "../content-map";
 
 const name = (text: string, type = "人物") => ({name: text, type});
@@ -49,6 +50,20 @@ const mapNodes: ContentMapNode[] = [
 
 /** 剧情侧的几个零件（plot 插件，docs/specs/plot/author-ui.md 输出 1、8、12、14）：场景用带剧情数据的星瑕样本里的样子手写。 */
 export const fixtures: LabFixture[] = [
+    defineLabFixture<typeof RelationComparison>({
+        component: "RelationComparison",
+        scenes: [{
+            id: "shared-event",
+            label: "人物与剧情线指向同一事件",
+            input: {props: {
+                roots: [{id: "person", kind: "person", name: "小林"}, {id: "line", kind: "line", name: "旧桥案"}],
+                focus: {id: "event", kind: "event", name: "发现断桥"},
+                graph: {edges: [{from: "person", to: "event", via: "event"}, {from: "line", to: "event", via: "event"}]},
+                writable: false,
+            }},
+        }],
+        load: async () => (await import("./RelationComparisonFixture.vue")).default,
+    }),
     defineLabFixture<typeof ContentMapTree>({
         component: "ContentMapTree",
         scenes: [

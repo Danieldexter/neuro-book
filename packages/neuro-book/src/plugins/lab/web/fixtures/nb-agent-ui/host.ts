@@ -109,7 +109,7 @@ export function rolePickerSubject(): {default: Component} {
             });
             return () => {
                 const width = typeof labWidth === "number" ? labWidth : 420;
-                return h("div", {ref: frame, style: `width: ${String(width)}px; margin-top: 460px; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 12px; box-sizing: content-box;`}, [h(Picker, {...rest, effort: shown(), onSelectThinking, onResetThinking, ref: picker, anchor: frame.value})]);
+                return h("div", {ref: frame, style: `width: min(100%, ${String(width + 18)}px); margin-top: 460px; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 12px; box-sizing: border-box;`}, [h(Picker, {...rest, effort: shown(), onSelectThinking, onResetThinking, ref: picker, anchor: frame.value})]);
             };
         },
     });

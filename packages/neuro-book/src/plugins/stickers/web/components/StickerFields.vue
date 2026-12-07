@@ -114,7 +114,6 @@ async function toggle(value: boolean): Promise<void> {
 
 .sticker-fields__back {
     align-self: flex-start;
-    margin-left: calc(var(--space-2) * -1);
 }
 
 .sticker-fields__preview {
@@ -195,7 +194,6 @@ async function toggle(value: boolean): Promise<void> {
 
 .sticker-fields__delete {
     align-self: flex-start;
-    margin-left: calc(var(--space-2) * -1);
     color: var(--status-danger);
 }
 </style>
