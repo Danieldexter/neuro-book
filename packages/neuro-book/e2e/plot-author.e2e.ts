@@ -122,17 +122,21 @@ test("验收 1：活动栏有“剧情”；谁知道什么按主体分组，哥
 });
 
 test("验收 2：伏笔账本“还没收”不含收了与放弃的，“已放弃”里有放弃的那条，没打算的写“没有打算”；目标表有瞒着别人的目标与打架的对方，打开开关多出达成的", async ({page}) => {
+    await page.setViewportSize({width: 390, height: 844});
     await open(page);
-    await openTable(page, "伏笔账本");
+    await page.locator("[data-titlebar-search]:visible").click();
+    await page.getByRole("combobox").fill(">打开伏笔账本");
+    await page.getByRole("option", {name: /打开伏笔账本/u}).click();
     const ledger = plotPage(page, "ledger");
     const rows = ledger.locator("[data-ledger-row]");
     await expect(rows.first()).toBeVisible();
     await expect(rows.filter({hasText: "彗的五条建议"})).toHaveCount(0);
     await expect(rows.filter({hasText: "被划掉的第五条"})).toHaveCount(0);
-    await expect(rows.filter({hasText: "星瑾不吃煎蛋"}).locator("[data-cell=\"next\"]")).toHaveText("没有打算");
+    await expect(rows.filter({hasText: "星瑾不吃煎蛋"})).toContainText("没有打算");
     await ledger.getByRole("radio").filter({hasText: /^已放弃/u}).click();
     await expect(rows).toHaveText([/被划掉的第五条/u]);
 
+    await page.setViewportSize({width: 1440, height: 900});
     await openTable(page, "目标表");
     const goals = plotPage(page, "goals");
     const xia = goals.locator("[data-goal-group]", {has: page.getByRole("button", {name: "星瑕", exact: true})});
