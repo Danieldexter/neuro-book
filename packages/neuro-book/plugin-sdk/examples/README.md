@@ -18,6 +18,7 @@
 8. [08-scene-provider](scenarios/08-scene-provider.test.ts)：主题与场景提供者（浏览器入口的贡献，实现随入口交付）。读 [scene-clock](plugins/scene-clock/)：`shared/contracts.ts` → `plugin.ts` → `web/sky.ts` → `web/plugin.ts`。
 9. [09-skills](scenarios/09-skills.test.ts)：插件带 Skill（顶层贡献 `agent.skills`，没有入口）。读 [skill-pack](plugins/skill-pack/)：`plugin.ts` → `skills/word-count/SKILL.md` → `skills/word-count/scripts/count.ts`。
 10. [10-eval-object](scenarios/10-eval-object.test.ts)：给 Agent 的 eval 代码一个全局对象（顶层贡献 `agent.evalObjects` 加带 `global` 的工具）。读 [word-stats](plugins/word-stats/)：`shared/contracts.ts` → `plugin.ts` → `backend/plugin.ts`。
+11. [11-winter-glass](scenarios/11-winter-glass.test.ts)：单层毛玻璃材质槽（`Look.glass`）与皮肤动态舞台（`workbench.theme-stages`）。读 [winter-glass](plugins/winter-glass/)：`shared/contracts.ts` → `plugin.ts` → `web/snow-physics.ts` → `web/WinterGlassStage.vue` → `web/plugin.ts`。
 
 场景用到的场地与探针在 [`testing/`](testing/)。示例插件只从 SDK（根入口是插件框架，各内置插件在自己的子路径，例如 `/storage`、`/workbench`）导入宿主与内置插件的东西，宿主给的时钟能力也在 SDK 里（`hostClockKey`）。
 
@@ -128,6 +129,7 @@ examples/
 | [skill-pack](plugins/skill-pack/) | 没有入口 | 顶层贡献 `agent.skills` 声明装 Skill 的目录；`nbooke build` 把 Skill 的脚本连同 npm 依赖（`yaml`）打成单文件、写回同一路径，装好就能用、不用初始化；脚本找旁边的文件用 `import.meta.dir`，不用 `__dirname` |
 | [word-stats](plugins/word-stats/) | 服务端 | 顶层贡献 `agent.evalObjects` 登记全局对象 `stats`；方法 `stats.count` 是带 `global` 的工具（`agentTool`），声明了 `returns`，代码里拿到对象；只在代码里可调，不进模型的工具清单 |
 | [scene-clock](plugins/scene-clock/) | browser | 一个主题（顶层声明，描述里的 `workbench.themes`）加浏览器入口里的场景提供者（`sceneProvider` 助手）：场景图由代码在画布上画，天空的颜色随钟点变，`expiresAt` 取下一个整点；入口写 `onStartup`，工作台不替提供者激活入口；提供者声明带 `title`，主题编辑器的下拉显示它 |
+| [winter-glass](plugins/winter-glass/) | browser | 可安装外部毛玻璃圣诞皮肤：`workbench.themes` 声明 `Look.glass`（单层冰透毛玻璃 + 冰裂输入框）与 `stageProvider`；浏览器入口经 `stageProvider` 助手交付动态舞台，包含收敛极光底纹、双层飘雪、卡片顶沿 1D 积雪滑落与鼠标扫雪，以及设置三档开关和抖落命令 |
 
 ## 主题的三份参考
 
@@ -138,6 +140,7 @@ examples/
 | [theme-dusk](external/theme-dusk/package.json) | 不写代码的外置插件 | 最小的主题：只有配色和一张亮一张暗的场景图，另有一张 Agent 工作中用的场景（`workingScene`），加载页的进度样式用圆点（`loading.indicator`）；装上就能在主题列表里选 |
 | [theme-study](../../src/plugins/theme-study/plugin.ts)（“书房”） | 产品内置 | 完整的主题：字体、各位置的裁切、活动栏、浮层画框、手写的图标集（`icons`）、亮暗各一张场景图和一张工作态场景（`workingScene`），加载页用场景图当背景、进度样式是翻动的书页（`loading`）。它随产品提供，也当作字段齐全的参考，改字段要同步 Spec |
 | [scene-clock](plugins/scene-clock/) | 带代码的插件 | 场景图由代码画（`sceneProvider`），随钟点重画（`expiresAt`） |
+| [winter-glass](plugins/winter-glass/) | 带动态舞台的外部皮肤插件 | 声明 `Look.glass` 单层毛玻璃 + `stageProvider` 实时飘雪与可扫积雪舞台 + 设置三档与命令 |
 
 ## 外部插件
 
