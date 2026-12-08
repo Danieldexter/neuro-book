@@ -69,6 +69,10 @@ describe("workbench.themes", () => {
         ["workingScene 是远程地址", plain({light: {workingScene: "https://example.com/x.webp"}})],
         ["workingScene 往上走", plain({light: {workingScene: "../x.webp"}})],
         ["sceneProvider 不是点分的贡献 id", plain({sceneProvider: "Clock Provider"})],
+        ["stageProvider 不是点分的贡献 id", plain({stageProvider: "Snow Stage"})],
+        ["glass 取值含 url()", plain({dark: {glass: {backdrop: "url(https://example.com/x.png)"}}})],
+        ["glass 取值含反斜杠转义", plain({dark: {glass: {rim: "u\\72l(https://x)"}}})],
+        ["glass 含多余字段", {...plain(), dark: {glass: {unknown: "1px"}}}],
         ["图标名带大写或斜杠", plain({light: {icons: {"Files/x": "assets/a.svg"}}})],
         ["图标名想闭合选择器", plain({light: {icons: {"files{}x": "assets/a.svg"}}})],
         ["图标不是 svg", plain({light: {icons: {files: "assets/a.png"}}})],
@@ -147,6 +151,55 @@ describe("主题的取值", () => {
     it("图标集按名解析成 URL，解析不出的那个不换，没写的明暗没有", () => {
         expect(themeVars(entry, "light", (plugin, path) => (path.endsWith("search.svg") ? null : `/files/${plugin}/${path}`)).icons).toEqual({files: "/files/acme.skin/assets/icons/files.svg"});
         expect(themeVars(entry, "dark", () => "/x").icons).toEqual({});
+    });
+
+    it("Look.glass 写成 --skin-glass-* 与浮层覆盖变量；没写时 glass 为 false", () => {
+        const glassEntry: ThemeEntry = {
+            id: "acme.skin.glass",
+            plugin: "acme.skin",
+            declaration: plain({
+                stageProvider: "acme.skin.snow-stage",
+                dark: {
+                    glass: {
+                        cardSurface: "rgba(10, 18, 32, 0.56)",
+                        paperSurface: "rgba(11, 18, 30, 0.88)",
+                        overlaySurface: "rgba(11, 20, 36, 0.72)",
+                        dialogSurface: "rgba(11, 20, 36, 0.82)",
+                        blur: "blur(22px) saturate(135%)",
+                        overlayBlur: "blur(24px) saturate(145%)",
+                        rim: "linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06))",
+                        popoverShadow: "0 20px 50px rgba(0, 0, 0, 0.6)",
+                        inputFrost: true,
+                    },
+                },
+            }),
+        };
+        const dark = themeVars(glassEntry, "dark", () => null);
+        expect(dark.glass).toBe(true);
+        expect(dark.inputFrost).toBe(true);
+        expect(dark.vars).toMatchObject({
+            "--skin-glass-card-surface": "rgba(10, 18, 32, 0.56)",
+            "--skin-glass-paper-surface": "rgba(11, 18, 30, 0.88)",
+            "--skin-glass-blur": "blur(22px) saturate(135%)",
+            "--overlay-surface": "rgba(11, 20, 36, 0.72)",
+            "--dialog-surface": "rgba(11, 20, 36, 0.82)",
+            "--dialog-surface-nested": "rgba(11, 20, 36, 0.82)",
+            "--overlay-blur": "blur(24px) saturate(145%)",
+            "--elevation-popover": "0 20px 50px rgba(0, 0, 0, 0.6)",
+            "--elevation-dialog": "0 20px 50px rgba(0, 0, 0, 0.6)",
+        });
+        const light = themeVars(glassEntry, "light", () => null);
+        expect(light.glass).toBe(false);
+        expect(light.inputFrost).toBe(false);
+        expect(light.vars["--skin-glass-blur"]).toBeUndefined();
+    });
+
+    it("stageProviderOf 返回当前主题声明的舞台提供者 id；没有时返回 null", () => {
+        const declared = (id: string, extra: Partial<ThemeDeclaration> = {}) => ({capability: WORKBENCH_THEMES_POINT, id, plugin: "acme.skin", location: null, declaration: plain(extra)}) as unknown as ConstructorParameters<typeof ThemeCatalog>[0][number];
+        const catalog = new ThemeCatalog([declared("acme.skin.glass", {stageProvider: "acme.skin.snow"}), declared("acme.skin.plain")], () => null, () => undefined);
+        expect(catalog.stageProviderOf("acme.skin.glass")).toBe("acme.skin.snow");
+        expect(catalog.stageProviderOf("acme.skin.plain")).toBeNull();
+        expect(catalog.stageProviderOf("missing")).toBeNull();
     });
 
     it("目录里没有的 id 用缺省主题", () => {

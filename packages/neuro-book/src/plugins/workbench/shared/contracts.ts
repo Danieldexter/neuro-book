@@ -194,11 +194,11 @@ export interface Notifications {
 /** 工作台提供的通知服务（本窗口一份队列，视口挂在页面根上）；需要它的插件在入口依赖里声明。 */
 export const notificationsKey: ServiceKey<Notifications> = defineServiceKey<Notifications>("nbook.workbench/notifications");
 
-export {WORKBENCH_THEMES_POINT} from "./themes";
+export {WORKBENCH_THEMES_POINT, WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT} from "./themes";
 
 /** 入口计数的写法（活动栏、区域入口条的角标）；别的插件画同一种角标时用它。 */
 export {entryCountText} from "./entry-count";
-export type {ThemeDeclaration} from "./themes";
+export type {ThemeDeclaration, ThemeGlassLook, ThemeStageContext, ThemeStageLedge} from "./themes";
 
 /** 选项提供者（`settings.choices`），工作台的浏览器入口贡献。 */
 export const THEME_CHOICES_PROVIDER = "nbook.workbench.themes";

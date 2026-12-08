@@ -66,4 +66,122 @@ onBeforeUnmount(() => {
         outline: none !important;
     }
 }
+
+/*
+ * 单层毛玻璃材质槽（docs/specs/theme/skins.md 输出 20）：仅在激活主题声明了 `Look.glass`（文档根带 `data-nb-skin-glass`）时生效。
+ * 规则放在文档根组件里，消费由 `document-theme.ts` 写到 `<html>` 行内的 `--skin-glass-*` 变量，避免外部插件 `@layer components`
+ * 样式压不过未分层的组件样式。严格遵守单层材质纪律：只在最外层卡片与浮层开一次模糊，卡片内部不再嵌套第二层 `backdrop-filter`。
+ * 桌面原生磨砂窗口（`[data-window-backdrop]`）优先保留系统底纹，不叠第二层页面底纹。
+ */
+:root[data-nb-skin-glass]:not([data-window-backdrop]) .nb-workbench-page {
+    position: relative;
+    isolation: isolate;
+    background: var(--skin-glass-backdrop, var(--bg-main));
+}
+
+:root[data-nb-skin-glass] .workbench-shell,
+:root[data-nb-skin-glass] .bookshelf-page {
+    background: transparent;
+}
+
+:root[data-nb-skin-glass] .workbench-shell__titlebar-slot,
+:root[data-nb-skin-glass] [data-shell-card="statusbar"] {
+    background: var(--skin-glass-chrome-surface, transparent);
+    -webkit-backdrop-filter: var(--skin-glass-blur, none);
+    backdrop-filter: var(--skin-glass-blur, none);
+}
+
+:root[data-nb-skin-glass] .workbench-surface__card[data-panel-role],
+:root[data-nb-skin-glass] .workbench-surface__card[data-shell-card="activitybar"],
+:root[data-nb-skin-glass] .book-card {
+    background-color: var(--skin-glass-card-surface, var(--panel-surface));
+    background-image: var(--skin-glass-sheen, none);
+    -webkit-backdrop-filter: var(--skin-glass-blur, none);
+    backdrop-filter: var(--skin-glass-blur, none);
+    box-shadow: var(--skin-glass-card-shadow, var(--shell-card-shadow, none));
+}
+
+:root[data-nb-skin-glass] .workbench-surface__card[data-panel-role="editor"] {
+    background-color: var(--skin-glass-editor-surface, var(--skin-glass-card-surface, var(--panel-surface)));
+}
+
+/* 方向性受光渐变外框（上亮下暗）：借未占用的 ::before 贴合卡片圆角，不与 ::after 的场景角/拼接线冲突。 */
+:root[data-nb-skin-glass] .workbench-surface__card[data-panel-role]::before,
+:root[data-nb-skin-glass] .workbench-surface__card[data-shell-card="activitybar"]::before,
+:root[data-nb-skin-glass] .book-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--skin-glass-rim, none);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* 正文护眼版心衬底：编辑区卡片可轻透，Markdown 正文列始终落在高可读哑光衬底上。 */
+:root[data-nb-skin-glass] .markdown-control {
+    background-color: var(--skin-glass-paper-surface, transparent);
+    border-radius: 12px;
+    box-shadow: inset 0 1px 3px color-mix(in srgb, var(--shadow-color) 42%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--text-main) 6%, transparent);
+}
+
+/* 冰晶裂纹输入框（`Look.glass.inputFrost`）：只在左右两角画极细冰裂丝，中间文字输入区留白不遮挡，聚焦带冰蓝霜光。 */
+:root[data-nb-skin-input-frost] .nb-ui-control {
+    background-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M0,0 L16,7 L28,4 M16,7 L11,16 L19,21 M11,16 L3,24 M28,4 L36,9' fill='none' stroke='%23d8f1ff' stroke-opacity='0.34' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E"),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M48,36 L32,29 L20,32 M32,29 L37,20 L29,15 M37,20 L45,12' fill='none' stroke='%23d8f1ff' stroke-opacity='0.30' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-position: left top, right bottom;
+    background-repeat: no-repeat, no-repeat;
+    border-color: color-mix(in srgb, var(--text-main) 20%, transparent);
+    box-shadow: var(--inset-shadow), inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+
+:root[data-nb-skin-input-frost][data-nb-appearance="light"] .nb-ui-control {
+    background-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M0,0 L16,7 L28,4 M16,7 L11,16 L19,21 M11,16 L3,24 M28,4 L36,9' fill='none' stroke='%233b7cb8' stroke-opacity='0.26' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E"),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M48,36 L32,29 L20,32 M32,29 L37,20 L29,15 M37,20 L45,12' fill='none' stroke='%233b7cb8' stroke-opacity='0.22' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+:root[data-nb-skin-input-frost] .nb-ui-control:focus,
+:root[data-nb-skin-input-frost] .nb-ui-control:focus-within {
+    border-color: rgba(147, 210, 255, 0.56);
+    box-shadow: var(--inset-shadow), inset 0 1px 0 rgb(235 248 255 / 0.30), 0 0 0 3px rgba(125, 200, 255, 0.18);
+}
+
+/* 无障碍强制实底回退（优先于主题声明）：减少透明、高对比度与强制颜色下关闭所有毛玻璃模糊与装饰边。 */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    :root[data-nb-skin-glass] .workbench-shell__titlebar-slot,
+    :root[data-nb-skin-glass] [data-shell-card="statusbar"],
+    :root[data-nb-skin-glass] .workbench-surface__card[data-panel-role],
+    :root[data-nb-skin-glass] .workbench-surface__card[data-shell-card="activitybar"],
+    :root[data-nb-skin-glass] .workbench-surface__card[data-panel-role="editor"],
+    :root[data-nb-skin-glass] .book-card,
+    :root[data-nb-skin-glass] .nb-ui-popover-surface,
+    :root[data-nb-skin-glass] .nb-ui-dialog-surface {
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+        background-image: none !important;
+        background-color: var(--bg-panel) !important;
+    }
+
+    :root[data-nb-skin-glass] .workbench-surface__card[data-panel-role]::before,
+    :root[data-nb-skin-glass] .workbench-surface__card[data-shell-card="activitybar"]::before,
+    :root[data-nb-skin-glass] .book-card::before {
+        display: none !important;
+    }
+
+    :root[data-nb-skin-glass] .markdown-control {
+        background-color: var(--bg-panel) !important;
+        box-shadow: none !important;
+    }
+
+    :root[data-nb-skin-input-frost] .nb-ui-control {
+        background-image: none !important;
+    }
+}
 </style>

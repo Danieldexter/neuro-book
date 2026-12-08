@@ -28,7 +28,7 @@ export interface ThemeEntry {
 export type ThemeAssetUrl = (plugin: string, path: string) => string | null;
 
 /** 算出一个明暗下的变量。写字符串是因为这些只进 CSS；没写的不出现，各位置看到变量没有就和没有主题一样。 */
-export function themeVars(entry: ThemeEntry, appearance: "light" | "dark", assetUrl: ThemeAssetUrl, working = false, sceneOverride?: string): {readonly vars: Readonly<Record<string, string>>; readonly scene: boolean; readonly icons: Readonly<Record<string, string>>} {
+export function themeVars(entry: ThemeEntry, appearance: "light" | "dark", assetUrl: ThemeAssetUrl, working = false, sceneOverride?: string): {readonly vars: Readonly<Record<string, string>>; readonly scene: boolean; readonly glass: boolean; readonly inputFrost: boolean; readonly icons: Readonly<Record<string, string>>} {
     const {declaration, plugin} = entry;
     const look = declaration[appearance];
     const vars: Record<string, string> = {...look.colors, ...look.vars};
@@ -47,6 +47,37 @@ export function themeVars(entry: ThemeEntry, appearance: "light" | "dark", asset
         vars[SKIN_VARS.activityBarOrnamentSize] = "5px";
         vars[SKIN_VARS.activityBarOrnamentWidth] = "1px";
     }
+    // 单层毛玻璃材质槽（docs/specs/theme/skins.md 输出 20）：通过文档根行内变量覆盖，不依赖外部插件 CSS 级联层权重。
+    const glass = look.glass;
+    let hasGlass = false;
+    if (glass !== undefined) {
+        const setGlass = (name: string, value: string | undefined): void => {
+            if (value === undefined) return;
+            vars[name] = value;
+            hasGlass = true;
+        };
+        setGlass(SKIN_VARS.glassCardSurface, glass.cardSurface);
+        setGlass(SKIN_VARS.glassChromeSurface, glass.chromeSurface);
+        setGlass(SKIN_VARS.glassEditorSurface, glass.editorSurface);
+        setGlass(SKIN_VARS.glassPaperSurface, glass.paperSurface);
+        setGlass(SKIN_VARS.glassBlur, glass.blur);
+        setGlass(SKIN_VARS.glassRim, glass.rim);
+        setGlass(SKIN_VARS.glassSheen, glass.sheen);
+        setGlass(SKIN_VARS.glassCardShadow, glass.cardShadow);
+        setGlass(SKIN_VARS.glassBackdrop, glass.backdrop);
+        setGlass("--overlay-surface", glass.overlaySurface);
+        if (glass.dialogSurface !== undefined) {
+            setGlass("--dialog-surface", glass.dialogSurface);
+            setGlass("--dialog-surface-nested", glass.dialogSurface);
+        }
+        setGlass("--overlay-blur", glass.overlayBlur);
+        if (glass.popoverShadow !== undefined) {
+            setGlass("--elevation-popover", glass.popoverShadow);
+            setGlass("--elevation-menu", glass.popoverShadow);
+            setGlass("--elevation-dialog", glass.popoverShadow);
+        }
+    }
+    const inputFrost = glass?.inputFrost === true;
     // 工作中且写了工作态场景、并且它解析得出时用它；其余情形都是平常的场景图。
     const workingUrl = working && look.workingScene !== undefined ? assetUrl(plugin, look.workingScene) : null;
     // 提供者画好的图（已解码的对象 URL）优先；没有时是后备的静态图。
@@ -76,7 +107,7 @@ export function themeVars(entry: ThemeEntry, appearance: "light" | "dark", asset
         const iconUrl = assetUrl(plugin, path);
         if (iconUrl !== null) icons[name] = iconUrl;
     }
-    return {vars, scene: url !== null, icons};
+    return {vars, scene: url !== null, glass: hasGlass, inputFrost, icons};
 }
 
 /** “我的主题”的素材（场景图、工作态场景、图标）在 `user://theme-assets/` 下，经已有的字节读取路由显示。 */
@@ -213,6 +244,21 @@ export class ThemeCatalog {
         const entry = this.#entry(id) ?? this.#entry(DEFAULT_THEME_ID);
         if (entry === undefined) return {base: DEFAULT_THEME_ID, skin: DEFAULT_THEME_ID, vars: {}, scene: false, icons: {}};
         const dynamic = this.#scenes.sceneFor(entry, appearance, working);
-        return {base: entry.declaration.base, skin: entry.id, ...themeVars(entry, appearance, this.#assetUrl, working, dynamic)};
+        const computed = themeVars(entry, appearance, this.#assetUrl, working, dynamic);
+        return {
+            base: entry.declaration.base,
+            skin: entry.id,
+            vars: computed.vars,
+            scene: computed.scene,
+            ...(computed.glass ? {glass: true} : {}),
+            ...(computed.inputFrost ? {inputFrost: true} : {}),
+            icons: computed.icons,
+        };
+    }
+
+    /** 主题声明的动态舞台提供者 id（docs/specs/theme/skins.md 输出 21）；没写或主题不存在时为 null。 */
+    stageProviderOf(id: string): string | null {
+        const entry = this.#entry(id) ?? this.#entry(DEFAULT_THEME_ID);
+        return entry?.declaration.stageProvider ?? null;
     }
 }

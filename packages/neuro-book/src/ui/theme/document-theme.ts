@@ -12,6 +12,10 @@ export interface DocumentTheme {
     readonly vars: Readonly<Partial<Record<string, string>>> | undefined;
     /** 这套主题有场景图（docs/specs/theme/skins.md）。 */
     readonly scene?: boolean;
+    /** 这套主题启用了单层毛玻璃材质槽（docs/specs/theme/skins.md 输出 20）。 */
+    readonly glass?: boolean;
+    /** 这套主题启用了冰晶裂纹输入框装饰。 */
+    readonly inputFrost?: boolean;
     /** 图标集（docs/specs/theme/skins.md 输出 16）：图标名（`i-lucide-<名>` 的 <名>）到 URL。 */
     readonly icons?: Readonly<Record<string, string>>;
 }
@@ -88,10 +92,15 @@ export function createDocumentThemeWriter(): DocumentThemeWriter {
     const write = (theme: DocumentTheme): void => {
         const root = document.documentElement;
         root.dataset.nbTheme = theme.themeId;
+        root.dataset.nbSkin = theme.skin ?? theme.themeId;
         root.dataset.nbAppearance = theme.appearance;
         root.style.colorScheme = theme.appearance;
         if (theme.scene === true) root.dataset.nbSkinScene = "";
         else delete root.dataset.nbSkinScene;
+        if (theme.glass === true) root.dataset.nbSkinGlass = "";
+        else delete root.dataset.nbSkinGlass;
+        if (theme.inputFrost === true) root.dataset.nbSkinInputFrost = "";
+        else delete root.dataset.nbSkinInputFrost;
         if (theme.vars?.[SKIN_VARS.frameLine] !== undefined) root.dataset.nbSkinFrame = "";
         else delete root.dataset.nbSkinFrame;
         writeIcons(theme.icons);
@@ -126,8 +135,11 @@ export function createDocumentThemeWriter(): DocumentThemeWriter {
             latest = undefined;
             const root = document.documentElement;
             delete root.dataset.nbTheme;
+            delete root.dataset.nbSkin;
             delete root.dataset.nbAppearance;
             delete root.dataset.nbSkinScene;
+            delete root.dataset.nbSkinGlass;
+            delete root.dataset.nbSkinInputFrost;
             delete root.dataset.nbSkinFrame;
             root.style.removeProperty("color-scheme");
             clearIcons();

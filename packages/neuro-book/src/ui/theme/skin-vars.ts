@@ -33,4 +33,14 @@ export const SKIN_VARS = {
     /** 只有欢迎页标题读；`--font-display` 是书架也在用的公共变量，书架只跟配色（输出 8 与“不承诺”）。 */
     fontDisplay: "--skin-font-display",
     fontProse: "--font-prose",
+    /** 单层毛玻璃材质槽（docs/specs/theme/skins.md 输出 20）：有它文档根才标 `data-nb-skin-glass`。 */
+    glassCardSurface: "--skin-glass-card-surface",
+    glassChromeSurface: "--skin-glass-chrome-surface",
+    glassEditorSurface: "--skin-glass-editor-surface",
+    glassPaperSurface: "--skin-glass-paper-surface",
+    glassBlur: "--skin-glass-blur",
+    glassRim: "--skin-glass-rim",
+    glassSheen: "--skin-glass-sheen",
+    glassCardShadow: "--skin-glass-card-shadow",
+    glassBackdrop: "--skin-glass-backdrop",
 } as const;

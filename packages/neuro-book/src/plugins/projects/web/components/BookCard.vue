@@ -77,6 +77,7 @@ function onMenu(value: string): void {
         class="book-card"
         :class="{'book-card--active': highlighted ?? active}"
         :data-book-card="item.id"
+        data-nb-snow-ledge="book-card"
         @click="emit('pick', item.id); emit('open', item.id)"
     >
         <BookCover :id="item.id" :title="projectDisplayName(item)" :color="item.color" :src="coverSrc" :width="84" class="book-card__cover" />

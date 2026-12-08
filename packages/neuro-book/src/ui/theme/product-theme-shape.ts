@@ -10,6 +10,10 @@ export interface ProductTheme {
     /** 盖在主题包缺省配色上的变量。 */
     readonly vars: Readonly<Record<string, string>>;
     readonly scene: boolean;
+    /** 这套主题在当前明暗启用了单层毛玻璃材质槽（docs/specs/theme/skins.md 输出 20）。 */
+    readonly glass?: boolean;
+    /** 这套主题启用了冰晶裂纹输入框装饰。 */
+    readonly inputFrost?: boolean;
     /** 图标集（输出 16）：图标名到已解析的 URL。 */
     readonly icons?: Readonly<Record<string, string>>;
 }

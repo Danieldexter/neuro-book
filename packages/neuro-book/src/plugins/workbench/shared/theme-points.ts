@@ -1,11 +1,15 @@
 /**
- * 主题相关贡献点的 id 与场景提供者的合同类型（docs/specs/theme/skins.md）。单独一个叶子文件：插件 SDK 的 `/workbench` 要导出这些，
+ * 主题相关贡献点的 id 与场景/舞台提供者的合同类型（docs/specs/theme/skins.md）。单独一个叶子文件：插件 SDK 的 `/workbench` 要导出这些，
  * 不能因此把内置主题的数据与界面文字一起公开。
  */
+
+import type {Ref} from "@vue/reactivity";
 
 export const WORKBENCH_THEMES_POINT = "workbench.themes";
 /** 由代码提供的场景图（输出 18）：浏览器入口的贡献，主题经 `sceneProvider` 引用。 */
 export const WORKBENCH_THEME_SCENES_POINT = "workbench.theme-scenes";
+/** 随激活皮肤自动挂卸的动态舞台（输出 21）：浏览器入口的贡献，主题经 `stageProvider` 引用。 */
+export const WORKBENCH_THEME_STAGES_POINT = "workbench.theme-stages";
 
 export interface SceneRequest {
     readonly appearance: "light" | "dark";
@@ -22,6 +26,30 @@ export interface SceneResult {
 
 export interface SceneProviderImplementation {
     scene(request: SceneRequest, signal: AbortSignal): Promise<SceneResult>;
+}
+
+/** 视口内一块可承接积雪或动态装饰的玻璃卡片几何快照（相对视口坐标，单位 CSS px）。 */
+export interface ThemeStageLedge {
+    readonly id: string;
+    readonly kind: "shell-card" | "book-card" | "dialog" | "popover";
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+    readonly radius: number;
+}
+
+/** 工作台交给皮肤动态舞台组件的只读上下文（docs/specs/theme/skins.md 输出 21）。 */
+export interface ThemeStageContext {
+    /** 当前激活（或预览中）的皮肤 id。 */
+    readonly skinId: string;
+    readonly appearance: Readonly<Ref<"light" | "dark">>;
+    /** Agent 工作中（与 `Look.workingScene` 同一个信号）。 */
+    readonly working: Readonly<Ref<boolean>>;
+    /** 经 nb-ui 登记表给出的前景舞台层级（低于桌面窗口外框与检查框）；前景根元素必须 `pointer-events: none`。 */
+    readonly zIndex: {readonly foreground: number};
+    /** 读取此刻视口内可见的玻璃承接面只读矩形，不暴露宿主 DOM 节点。 */
+    readLedges(): ReadonlyArray<ThemeStageLedge>;
 }
 
 export const MAX_SCENE_BYTES = 4 * 1024 * 1024;

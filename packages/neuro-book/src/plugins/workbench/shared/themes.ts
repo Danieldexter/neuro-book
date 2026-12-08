@@ -11,12 +11,12 @@ import type {Static} from "typebox";
 import {LocaleMapSchema, TextSchema} from "nbook/shared/text";
 
 import {workbenchText} from "./text";
-import {WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEMES_POINT} from "./theme-points";
+import {WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT, WORKBENCH_THEMES_POINT} from "./theme-points";
 
 import {EYE_GREEN_LOOKS, EYE_SEPIA_LOOKS} from "./eye-care-themes";
 
-export {MAX_SCENE_BYTES, WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEMES_POINT} from "./theme-points";
-export type {SceneProviderImplementation, SceneRequest, SceneResult} from "./theme-points";
+export {MAX_SCENE_BYTES, WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT, WORKBENCH_THEMES_POINT} from "./theme-points";
+export type {SceneProviderImplementation, SceneRequest, SceneResult, ThemeStageContext, ThemeStageLedge} from "./theme-points";
 export const DEFAULT_THEME_ID = "nbook";
 
 /** 主题能改的角色变量。从“书房”用到的开始：名字一旦公开，改名会破坏第三方主题。 */
@@ -26,6 +26,26 @@ const CropSchema = Type.Object({size: Type.String({minLength: 1}), position: Typ
 const StringMap = Type.Record(Type.String(), Type.String());
 /** 加载页的进度样式（docs/specs/theme/skins.md 输出 19）：`bar` 是缺省的细条。 */
 export type LoadingIndicator = "bar" | "dots" | "pulse" | "page";
+
+/** 单层毛玻璃材质槽（docs/specs/theme/skins.md 输出 20）：纯数据，走文档根行内变量写入，换主题自动清除。 */
+const GlassLookSchema = Type.Object({
+    cardSurface: Type.Optional(Type.String({minLength: 1})),
+    chromeSurface: Type.Optional(Type.String({minLength: 1})),
+    editorSurface: Type.Optional(Type.String({minLength: 1})),
+    paperSurface: Type.Optional(Type.String({minLength: 1})),
+    overlaySurface: Type.Optional(Type.String({minLength: 1})),
+    dialogSurface: Type.Optional(Type.String({minLength: 1})),
+    blur: Type.Optional(Type.String({minLength: 1})),
+    overlayBlur: Type.Optional(Type.String({minLength: 1})),
+    rim: Type.Optional(Type.String({minLength: 1})),
+    sheen: Type.Optional(Type.String({minLength: 1})),
+    cardShadow: Type.Optional(Type.String({minLength: 1})),
+    popoverShadow: Type.Optional(Type.String({minLength: 1})),
+    backdrop: Type.Optional(Type.String({minLength: 1})),
+    inputFrost: Type.Optional(Type.Boolean()),
+}, {additionalProperties: false});
+
+export type ThemeGlassLook = Static<typeof GlassLookSchema>;
 
 const LookSchema = Type.Object({
     colors: Type.Optional(StringMap),
@@ -46,6 +66,8 @@ const LookSchema = Type.Object({
     }, {additionalProperties: false})),
     /** 浮层的画框：描边里面再画一道细线（docs/specs/theme/skins.md 输出 13）。 */
     frame: Type.Optional(Type.Object({line: Type.String({minLength: 1})}, {additionalProperties: false})),
+    /** 单层毛玻璃材质槽（docs/specs/theme/skins.md 输出 20）。 */
+    glass: Type.Optional(GlassLookSchema),
 }, {additionalProperties: false});
 
 export const ThemeDeclarationSchema = Type.Object({
@@ -61,6 +83,8 @@ export const ThemeDeclarationSchema = Type.Object({
     }, {additionalProperties: false})),
     /** 场景图由哪个提供者画（`workbench.theme-scenes` 的贡献 id）；提供者没发布或失败时用 `Look.scene` 作后备。 */
     sceneProvider: Type.Optional(Type.String({minLength: 1})),
+    /** 动态舞台由哪个提供者挂载（`workbench.theme-stages` 的贡献 id，输出 21）；只在主题激活或预览时挂载。 */
+    stageProvider: Type.Optional(Type.String({minLength: 1})),
     light: LookSchema,
     dark: LookSchema,
 }, {additionalProperties: false});
@@ -130,6 +154,7 @@ export function declarationProblem(id: string, declaration: ThemeDeclaration): s
     const {scene: _dark, workingScene: _darkWorking, icons: _darkIcons, ...dark} = declaration.dark;
     if (stringsIn({...rest, light, dark}).some((value) => LOADS_RESOURCE.test(value))) return `主题 ${id} 的取值不能引外部资源（url()）`;
     if (declaration.sceneProvider !== undefined && !SCENE_PROVIDER_ID.test(declaration.sceneProvider)) return `主题 ${id} 的 sceneProvider 要是点分的小写贡献 id：${declaration.sceneProvider}`;
+    if (declaration.stageProvider !== undefined && !SCENE_PROVIDER_ID.test(declaration.stageProvider)) return `主题 ${id} 的 stageProvider 要是点分的小写贡献 id：${declaration.stageProvider}`;
     return lookProblem("light", declaration.light) ?? lookProblem("dark", declaration.dark);
 }
 
@@ -163,4 +188,17 @@ export const themeScenesPoint: ContributionPointDefinition<SceneProviderDeclarat
     idPrefix: "plugin",
     schema: SceneProviderDeclarationSchema,
     validate: (descriptor) => (descriptor.location === "browser" ? null : `${WORKBENCH_THEME_SCENES_POINT} 只接受浏览器入口的贡献`),
+};
+
+/** 皮肤动态舞台提供者的声明（docs/specs/theme/skins.md 输出 21），与 `SceneProviderDeclaration` 同构。 */
+export const StageProviderDeclarationSchema = SceneProviderDeclarationSchema;
+export type StageProviderDeclaration = SceneProviderDeclaration;
+
+/** `workbench.theme-stages` 贡献点：实现只在浏览器入口交付，只在引用它的主题激活或预览时挂载。 */
+export const themeStagesPoint: ContributionPointDefinition<StageProviderDeclaration> = {
+    id: WORKBENCH_THEME_STAGES_POINT,
+    implementation: "required",
+    idPrefix: "plugin",
+    schema: StageProviderDeclarationSchema,
+    validate: (descriptor) => (descriptor.location === "browser" ? null : `${WORKBENCH_THEME_STAGES_POINT} 只接受浏览器入口的贡献`),
 };
