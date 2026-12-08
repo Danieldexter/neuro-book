@@ -1,0 +1,151 @@
+/**
+ * 皮肤动态舞台宿主（docs/specs/theme/skins.md 输出 21）：仅当当前激活（或预览）皮肤声明了 `stageProvider` 且该提供者
+ * 已发布时，异步加载并挂载舞台组件；切走皮肤、提供者撤回或渲染出错时立即卸载，工作台与编辑器不受影响。
+ *
+ * 用渲染函数而不是 `.vue`：窗口的合同测试在 bun test 中导入真实工作台插件，bun 不能加载 `.vue`。
+ */
+
+import {defineComponent, h, markRaw, onErrorCaptured, onUnmounted, shallowRef} from "vue";
+import type {Component, PropType, Ref} from "vue";
+
+import type {ThemeStageContext, ThemeStageLedge} from "../shared/theme-points";
+import type {ThemeStageProvider} from "./stage-providers";
+
+export interface ActiveThemeStage {
+    readonly skinId: string;
+    readonly provider: ThemeStageProvider;
+}
+
+export interface ThemeStageHostOptions {
+    readonly resolve: () => ActiveThemeStage | null;
+    readonly appearance: Readonly<Ref<"light" | "dark">>;
+    readonly working: Readonly<Ref<boolean>>;
+    readonly foregroundZIndex: number;
+    readonly readLedges?: () => ReadonlyArray<ThemeStageLedge>;
+    readonly report: (message: string) => void;
+}
+
+const LEDGE_SELECTOR = "[data-nb-snow-ledge], .nb-ui-dialog-surface, .nb-ui-popover-surface:not(.nb-ui-tooltip-surface)";
+
+/** 最小浏览器结构接口：本模块由工作台入口导入、进入后端 tsc（无 DOM 库），不直接写全局 DOM 类型名。 */
+interface LedgeElementLike {
+    readonly id: string;
+    readonly classList: {contains(name: string): boolean};
+    getAttribute(name: string): string | null;
+    getBoundingClientRect(): {readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number};
+}
+interface LedgeDocumentLike {
+    querySelectorAll(selector: string): Iterable<LedgeElementLike>;
+}
+interface LedgeWindowLike {
+    readonly innerWidth: number;
+    readonly innerHeight: number;
+    getComputedStyle(el: LedgeElementLike): {readonly display: string; readonly visibility: string; readonly opacity: string; readonly borderTopLeftRadius: string};
+}
+
+/** 读取当前视口内可见的玻璃承接面只读矩形快照；不暴露宿主 DOM 元素，测试或非浏览器环境返回空数组。 */
+export function readViewportLedges(): ReadonlyArray<ThemeStageLedge> {
+    const doc = (globalThis as {document?: LedgeDocumentLike}).document;
+    const win = (globalThis as {window?: LedgeWindowLike}).window;
+    if (doc === undefined || win === undefined) return [];
+    const viewW = win.innerWidth;
+    const viewH = win.innerHeight;
+    const elements = doc.querySelectorAll(LEDGE_SELECTOR);
+    const result: ThemeStageLedge[] = [];
+    let index = 0;
+    for (const el of elements) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 24 || rect.height < 24) continue;
+        if (rect.bottom <= 0 || rect.top >= viewH || rect.right <= 0 || rect.left >= viewW) continue;
+        const style = win.getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity) === 0) continue;
+        const attr = el.getAttribute("data-nb-snow-ledge");
+        const kind: ThemeStageLedge["kind"] = attr === "shell-card"
+            ? "shell-card"
+            : attr === "book-card"
+                ? "book-card"
+                : el.classList.contains("nb-ui-dialog-surface")
+                    ? "dialog"
+                    : "popover";
+        const id = el.getAttribute("data-shell-card")
+            ?? el.getAttribute("data-book-card")
+            ?? (el.id !== "" ? el.id : `${kind}:${String(index)}`);
+        index += 1;
+        const parsedRadius = Number.parseFloat(style.borderTopLeftRadius);
+        const radius = Number.isFinite(parsedRadius) && parsedRadius > 0 ? parsedRadius : 12;
+        result.push({id, kind, left: rect.left, top: rect.top, width: rect.width, height: rect.height, radius});
+    }
+    return result;
+}
+
+const StageFrame = defineComponent({
+    name: "WorkbenchThemeStageFrame",
+    props: {
+        provider: {type: Object as PropType<ThemeStageProvider>, required: true},
+        context: {type: Object as PropType<ThemeStageContext>, required: true},
+        report: {type: Function as PropType<(message: string) => void>, required: true},
+    },
+    setup(props) {
+        const component = shallowRef<Component | null>(null);
+        const failed = shallowRef(false);
+        let mounted = true;
+        onUnmounted(() => {
+            mounted = false;
+        });
+        const provider = props.provider;
+        provider.load().then(
+            (loaded) => {
+                if (mounted) component.value = markRaw(loaded);
+            },
+            (error: unknown) => {
+                if (!mounted) return;
+                failed.value = true;
+                props.report(`皮肤舞台 ${provider.id} 加载失败：${error instanceof Error ? error.message : String(error)}`);
+            },
+        );
+        onErrorCaptured((error) => {
+            failed.value = true;
+            props.report(`皮肤舞台 ${provider.id} 出错，已卸下：${error instanceof Error ? error.message : String(error)}`);
+            // 不再往上传：页面、工作台与编辑器照常运行。
+            return false;
+        });
+        return () => (failed.value || component.value === null ? null : h(component.value, {context: props.context}));
+    },
+});
+
+export function createThemeStageHost(options: ThemeStageHostOptions): Component {
+    const keys = new WeakMap<ThemeStageProvider, number>();
+    let next = 0;
+    const keyOf = (provider: ThemeStageProvider): number => {
+        let key = keys.get(provider);
+        if (key === undefined) {
+            next += 1;
+            key = next;
+            keys.set(provider, key);
+        }
+        return key;
+    };
+    const readLedges = options.readLedges ?? readViewportLedges;
+    return defineComponent({
+        name: "WorkbenchThemeStageHost",
+        setup() {
+            return () => {
+                const active = options.resolve();
+                if (active === null) return null;
+                const context: ThemeStageContext = {
+                    skinId: active.skinId,
+                    appearance: options.appearance,
+                    working: options.working,
+                    zIndex: {foreground: options.foregroundZIndex},
+                    readLedges,
+                };
+                return h(StageFrame, {
+                    key: `${active.skinId}:${String(keyOf(active.provider))}`,
+                    provider: active.provider,
+                    context,
+                    report: options.report,
+                });
+            };
+        },
+    });
+}

@@ -84,6 +84,14 @@ export interface WorkbenchOverlayImplementation {
     load(): Promise<Component>;
 }
 
+/**
+ * 皮肤动态舞台的实现（docs/specs/theme/skins.md 输出 21）：只在引用它的主题激活或预览时加载挂载；组件经只读 `context` 属性
+ * 接收舞台上下文（当前皮肤 id、明暗、工作中信号、前景层级与可见承接卡片几何查询），插件自己的数据由 `stageProvider().implement(props)` 绑定。
+ */
+export interface ThemeStageImplementation {
+    load(): Promise<Component>;
+}
+
 /** 编辑器标签放下会怎样，见 `EditorTabDrag.dropOutcome`。 */
 export type EditorTabDropOutcome = "move" | "merge" | "refuse";
 

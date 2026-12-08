@@ -10,11 +10,11 @@ import {defineEntry} from "@notnotype/nb-runtime/plugins";
 import type {ContributionHandle, PluginDefinition} from "@notnotype/nb-runtime/plugins";
 
 import {statusbarItemsPoint, WORKBENCH_STATUSBAR_ITEMS_POINT} from "nbook/plugins/workbench/shared/items";
-import {themeScenesPoint, themesPoint} from "nbook/plugins/workbench/shared/themes";
-import {WORKBENCH_THEME_SCENES_POINT} from "nbook/plugins/workbench/shared/theme-points";
+import {themeScenesPoint, themesPoint, themeStagesPoint} from "nbook/plugins/workbench/shared/themes";
+import {WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT} from "nbook/plugins/workbench/shared/theme-points";
 import type {SceneProviderImplementation} from "nbook/plugins/workbench/shared/theme-points";
 import {viewContainersPoint, viewsPoint, WORKBENCH_VIEWS_POINT} from "nbook/plugins/workbench/shared/views";
-import type {ItemImplementation, ViewImplementation} from "nbook/plugins/workbench/web/contracts";
+import type {ItemImplementation, ThemeStageImplementation, ViewImplementation} from "nbook/plugins/workbench/web/contracts";
 
 export interface WorkbenchStandIn {
     readonly definition: PluginDefinition;
@@ -23,12 +23,15 @@ export interface WorkbenchStandIn {
     view(id: string): ViewImplementation | null;
     /** 此刻交到的场景提供者的实现（`workbench.theme-scenes`）；贡献方停止后撤回。 */
     sceneProvider(id: string): SceneProviderImplementation | null;
+    /** 此刻交到的动态舞台提供者的实现（`workbench.theme-stages`）；贡献方停止后撤回。 */
+    stageProvider(id: string): ThemeStageImplementation | null;
 }
 
 export function workbenchStandIn(): WorkbenchStandIn {
     const items = new Map<string, ContributionHandle<unknown, ItemImplementation>>();
     const views = new Map<string, ContributionHandle<unknown, ViewImplementation>>();
     const sceneProviders = new Map<string, ContributionHandle<unknown, SceneProviderImplementation>>();
+    const stageProviders = new Map<string, ContributionHandle<unknown, ThemeStageImplementation>>();
     const receiver = <T>(table: Map<string, ContributionHandle<unknown, T>>) => ({
         published: (handle: ContributionHandle<unknown, T>) => void table.set(handle.id, handle),
         revoke: (handle: ContributionHandle<unknown, T>) => {
@@ -38,17 +41,18 @@ export function workbenchStandIn(): WorkbenchStandIn {
     return {
         definition: {
             id: "nbook.workbench",
-            contributionPoints: [viewsPoint, viewContainersPoint, statusbarItemsPoint, themeScenesPoint, themesPoint],
+            contributionPoints: [viewsPoint, viewContainersPoint, statusbarItemsPoint, themeScenesPoint, themeStagesPoint, themesPoint],
             entries: [defineEntry({
                 id: "browser",
                 location: "browser",
                 activationEvents: ["onStartup"],
-                receives: [WORKBENCH_VIEWS_POINT, WORKBENCH_STATUSBAR_ITEMS_POINT, WORKBENCH_THEME_SCENES_POINT],
-                activate: () => ({receivers: {[WORKBENCH_VIEWS_POINT]: receiver(views), [WORKBENCH_STATUSBAR_ITEMS_POINT]: receiver(items), [WORKBENCH_THEME_SCENES_POINT]: receiver(sceneProviders)}}),
+                receives: [WORKBENCH_VIEWS_POINT, WORKBENCH_STATUSBAR_ITEMS_POINT, WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT],
+                activate: () => ({receivers: {[WORKBENCH_VIEWS_POINT]: receiver(views), [WORKBENCH_STATUSBAR_ITEMS_POINT]: receiver(items), [WORKBENCH_THEME_SCENES_POINT]: receiver(sceneProviders), [WORKBENCH_THEME_STAGES_POINT]: receiver(stageProviders)}}),
             })],
         },
         item: (id) => items.get(id)?.implementation() ?? null,
         view: (id) => views.get(id)?.implementation() ?? null,
         sceneProvider: (id) => sceneProviders.get(id)?.implementation() ?? null,
+        stageProvider: (id) => stageProviders.get(id)?.implementation() ?? null,
     };
 }

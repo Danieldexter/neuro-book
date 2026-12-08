@@ -26,6 +26,7 @@
         "./text-port": "./src/text-port/index.ts",
         "./locales": "./src/locales/index.ts",
         "./colorway-contract": "./src/colorway/colorway-contract.ts",
+        "./z-index": "./src/theme/z-index.ts",
         "./theme": "./src/theme/index.ts",
         "./themes/*": "./themes/*/index.ts",
         "./utils": "./src/utils/index.ts",

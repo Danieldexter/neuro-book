@@ -8,8 +8,9 @@
  * 第一刻起记下交付的句柄（`views/registry.ts`）。
  */
 
-import {computed, defineAsyncComponent, h, watch} from "vue";
+import {computed, defineAsyncComponent, h, ref, watch} from "vue";
 
+import {NB_Z_INDEX} from "@notnotype/nb-ui/z-index";
 import {diagnosticsKey} from "@notnotype/nb-runtime/diagnostics";
 import {defineEntry, provideService} from "@notnotype/nb-runtime/plugins";
 import type {PluginDefinition} from "@notnotype/nb-runtime/plugins";
@@ -39,8 +40,10 @@ import {VIEW_COMMAND_DECLARATIONS, viewCommands} from "./commands/view-commands"
 import {appearanceSetting, dragCardRefreshSetting, dragCardShrinkSetting, dragFeelSetting, dropSectorsSetting, dropSplitSetting, editorPanelsKey, notificationsKey, quickPickKey, THEME_CHOICES_PROVIDER, themeSetting, WORKBENCH_EDITOR_AREA_POINT, WORKBENCH_PAGES_POINT, workbenchCatalogKey} from "../shared/contracts";
 import type {EditorPanelsService, EditorSaveGate, NotificationInput} from "../shared/contracts";
 import {createEditorPanels} from "../shared/editor-panels";
-import {themeScenesPoint, themesPoint, WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEMES_POINT} from "../shared/themes";
+import {themeScenesPoint, themesPoint, themeStagesPoint, WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT, WORKBENCH_THEMES_POINT} from "../shared/themes";
 import type {ThemeDeclaration} from "../shared/themes";
+import {StageProviderSlot} from "./stage-providers";
+import {createThemeStageHost} from "./theme-stage-host";
 import {ThemeCatalog, userThemeAssetUrl} from "./themes";
 import {userThemesStore} from "./user-themes-store";
 import {OPEN_THEME_EDITOR_COMMAND, OPEN_THEME_EDITOR_DECLARATION, OPEN_THEME_EDITOR_FLOATING_COMMAND, OPEN_THEME_EDITOR_FLOATING_DECLARATION, THEME_EDITOR_OVERLAY, THEME_EDITOR_PAGE_ID, themeEditorCommands} from "./commands/theme-editor-commands";
@@ -115,6 +118,7 @@ export const workbenchBrowserPlugin: PluginDefinition = {
     contributionPoints: [
         themesPoint,
         themeScenesPoint,
+        themeStagesPoint,
         {id: WORKBENCH_PAGES_POINT, implementation: "required", validate: validatePageContribution},
         viewsPoint,
         viewContainersPoint,
@@ -132,7 +136,7 @@ export const workbenchBrowserPlugin: PluginDefinition = {
         location: "browser",
         dependencies: [{key: diagnosticsKey}, {key: commandServiceKey}, {key: windowProjectKey}, {key: windowNavigationKey}, {key: settingsKey}, {key: storageKey}, {key: publicStateKey}, {key: windowPluginsKey, required: false}, {key: windowPluginFilesKey, required: false}, {key: windowTextKey, required: false}],
         provides: [workbenchRootKey, quickPickKey, notificationsKey, editorPanelsKey, workbenchCatalogKey],
-        receives: [WORKBENCH_THEMES_POINT, WORKBENCH_THEME_SCENES_POINT, WORKBENCH_PAGES_POINT, WORKBENCH_VIEWS_POINT, WORKBENCH_EDITOR_AREA_POINT, WORKBENCH_STATUSBAR_ITEMS_POINT, WORKBENCH_TITLEBAR_ITEMS_POINT, WORKBENCH_ACTIVITYBAR_ITEMS_POINT, WORKBENCH_OVERLAYS_POINT, WORKBENCH_HOME_POINT, WORKBENCH_TITLEBAR_MENU_POINT, WORKBENCH_VIEW_TITLE_POINT],
+        receives: [WORKBENCH_THEMES_POINT, WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT, WORKBENCH_PAGES_POINT, WORKBENCH_VIEWS_POINT, WORKBENCH_EDITOR_AREA_POINT, WORKBENCH_STATUSBAR_ITEMS_POINT, WORKBENCH_TITLEBAR_ITEMS_POINT, WORKBENCH_ACTIVITYBAR_ITEMS_POINT, WORKBENCH_OVERLAYS_POINT, WORKBENCH_HOME_POINT, WORKBENCH_TITLEBAR_MENU_POINT, WORKBENCH_VIEW_TITLE_POINT],
         contributions: [
             {capability: SETTINGS_CHOICES_POINT, id: THEME_CHOICES_PROVIDER, declaration: {}},
             {capability: WORKBENCH_ACTIVITYBAR_ITEMS_POINT, id: PROFILE_ITEM, declaration: PROFILE_DECLARATION},
@@ -236,8 +240,12 @@ export const workbenchBrowserPlugin: PluginDefinition = {
             const locale = await windowLocale(context.services, () => displayLocale(settings));
             const text = await windowTextPort(context.services, () => displayLocale(settings));
             const themes = new ThemeCatalog(context.declarations.list<ThemeDeclaration>(WORKBENCH_THEMES_POINT), (plugin, path) => (plugin === USER_THEME_PLUGIN ? userThemeAssetUrl(path) : pluginFiles.status === "resolved" ? pluginFiles.instance.fileUrl(plugin, path) : null), (id) => diagnostics.record({level: "warn", event: "workbench.theme.unknown", message: `设置里的主题 ${id} 没有已接受的贡献，退回下一层`, data: {id}}), {report: (providerId, problem) => diagnostics.record({level: "warn", event: "workbench.theme.scene-provider", message: `场景提供者 ${providerId} 画不出场景图，用后备图：${problem}`, data: {providerId}})});
-            // 页面（窗口）结束时取消场景提供者在飞的请求、撤销画出来的对象 URL。
-            context.signal.addEventListener("abort", () => themes.dispose(), {once: true});
+            const stages = new StageProviderSlot({report: (providerId, problem) => diagnostics.record({level: "warn", event: "workbench.theme.stage-provider", message: `皮肤舞台 ${providerId} 不可用：${problem}`, data: {providerId}})});
+            // 页面（窗口）结束时取消场景提供者在飞的请求、撤销画出来的对象 URL，并释放皮肤舞台计时器。
+            context.signal.addEventListener("abort", () => {
+                themes.dispose();
+                stages.dispose();
+            }, {once: true});
             // “我的主题”：Storage 用户记录的投影，进同一个主题目录；别的窗口保存的新值在没有本窗口排队的修改时采纳。
             const userThemes = userThemesStore.create(context, {storage, diagnostics});
             const reportedUserThemes = new Set<string>();
@@ -251,11 +259,26 @@ export const workbenchBrowserPlugin: PluginDefinition = {
                 watch(() => [userThemes.state.themes.base, userThemes.state.themes.queue], () => userThemes.actions.adoptConfirmed()),
             ];
             context.signal.addEventListener("abort", () => { for (const stop of stopUserThemes) stop(); }, {once: true});
-            // 当前生效的明暗：`system` 按系统偏好换成亮或暗。
+            // 当前生效的明暗：`system` 按系统偏好换成亮或暗，并监听系统明暗切换供皮肤动态舞台响应式消费。
+            // 入口文件进入后端类型检查（无 DOM 库），只用最小结构类型读取 matchMedia。
+            interface ColorSchemeMedia {
+                readonly matches: boolean;
+                addEventListener?(type: "change", listener: (event: {readonly matches: boolean}) => void): void;
+                removeEventListener?(type: "change", listener: (event: {readonly matches: boolean}) => void): void;
+            }
+            const matchMediaFn = (globalThis as {matchMedia?: (query: string) => ColorSchemeMedia}).matchMedia;
+            const darkMedia = typeof matchMediaFn === "function" ? matchMediaFn("(prefers-color-scheme: dark)") : null;
+            const systemDark = ref(darkMedia?.matches === true);
+            if (darkMedia !== null && typeof darkMedia.addEventListener === "function") {
+                const onMediaChange = (event: {readonly matches: boolean}): void => {
+                    systemDark.value = event.matches;
+                };
+                darkMedia.addEventListener("change", onMediaChange);
+                context.signal.addEventListener("abort", () => darkMedia.removeEventListener?.("change", onMediaChange), {once: true});
+            }
             const resolvedAppearance = (): "light" | "dark" => {
                 const setting = settings.get(appearanceSetting);
-                const media = (globalThis as {matchMedia?: (query: string) => {readonly matches: boolean}}).matchMedia;
-                return setting === "system" ? (media?.("(prefers-color-scheme: dark)").matches === true ? "dark" : "light") : setting;
+                return setting === "system" ? (systemDark.value ? "dark" : "light") : setting;
             };
             // 主题编辑器：页签与浮动窗口共用一份模型（docs/specs/theme/editor.md 输出 1）；入口停止时预览一并清掉。
             const editorSession = new ThemeEditorSession({
@@ -272,6 +295,19 @@ export const workbenchBrowserPlugin: PluginDefinition = {
             };
             // 编辑器开着时预览取它顶部选的明暗与主题（docs/specs/theme/editor.md 输出 4）；关掉后回到设置里选的。
             const appearance = computed(() => themes.preview?.appearance ?? settings.get(appearanceSetting));
+            const resolvedStageAppearance = computed<"light" | "dark">(() => (appearance.value === "system" ? (systemDark.value ? "dark" : "light") : appearance.value));
+            const stageWorking = computed(() => themes.preview?.working ?? agentWorking());
+            const StageHost = createThemeStageHost({
+                resolve: () => {
+                    const skinId = themes.preview?.id ?? effectiveTheme();
+                    const provider = stages.providerFor(themes.stageProviderOf(skinId));
+                    return provider === null ? null : {skinId, provider};
+                },
+                appearance: resolvedStageAppearance,
+                working: stageWorking,
+                foregroundZIndex: NB_Z_INDEX.ambientForeground,
+                report: (message) => diagnostics.record({level: "warn", event: "workbench.theme.stage", message, source: {plugin: descriptor.id}}),
+            });
             const homeSlot = new HomeSlot(context.declarations, (message) => diagnostics.record({level: "warn", event: "workbench.home", message, source: {plugin: descriptor.id}}));
             // 通知队列与入口同寿：入口停止时清空，计时器不留到下一代。
             const notifications = createNotifications((message) => diagnostics.record({level: "warn", event: "workbench.notifications", message, source: {plugin: descriptor.id}}), text);
@@ -302,6 +338,7 @@ export const workbenchBrowserPlugin: PluginDefinition = {
                 renderCommandHost: () => h(CommandHost, {commands, report, notify: (input: NotificationInput) => void notifications.notify(input), attach: (host: PaletteHost) => palettes.attach(host)}),
                 renderNotifications: () => h(Notifications, {queue: notifications.queue}),
                 renderOverlays: () => h(OverlayHost),
+                renderStage: () => h(StageHost),
                 projectName,
                 home: homeSlot,
                 reportHome: (message) => diagnostics.record({level: "warn", event: "workbench.home", message, source: {plugin: descriptor.id}}),
@@ -327,7 +364,7 @@ export const workbenchBrowserPlugin: PluginDefinition = {
                         text: resolverFor(() => displayLocale(settings), text),
                     })),
                 ],
-                receivers: {[WORKBENCH_THEMES_POINT]: themes.receiver(), [WORKBENCH_THEME_SCENES_POINT]: themes.sceneReceiver(), [WORKBENCH_PAGES_POINT]: pages.receiver(), [WORKBENCH_VIEWS_POINT]: views.receiver(), [WORKBENCH_EDITOR_AREA_POINT]: editorArea.receiver(), [WORKBENCH_STATUSBAR_ITEMS_POINT]: statusItems.receiver(), [WORKBENCH_TITLEBAR_ITEMS_POINT]: titleItems.receiver(), [WORKBENCH_ACTIVITYBAR_ITEMS_POINT]: activityItems.receiver(), [WORKBENCH_OVERLAYS_POINT]: overlays.receiver(), [WORKBENCH_HOME_POINT]: homeSlot.receiver(), [WORKBENCH_TITLEBAR_MENU_POINT]: titlebarMenu.receiver(), [WORKBENCH_VIEW_TITLE_POINT]: viewTitle.receiver()},
+                receivers: {[WORKBENCH_THEMES_POINT]: themes.receiver(), [WORKBENCH_THEME_SCENES_POINT]: themes.sceneReceiver(), [WORKBENCH_THEME_STAGES_POINT]: stages.receiver(), [WORKBENCH_PAGES_POINT]: pages.receiver(), [WORKBENCH_VIEWS_POINT]: views.receiver(), [WORKBENCH_EDITOR_AREA_POINT]: editorArea.receiver(), [WORKBENCH_STATUSBAR_ITEMS_POINT]: statusItems.receiver(), [WORKBENCH_TITLEBAR_ITEMS_POINT]: titleItems.receiver(), [WORKBENCH_ACTIVITYBAR_ITEMS_POINT]: activityItems.receiver(), [WORKBENCH_OVERLAYS_POINT]: overlays.receiver(), [WORKBENCH_HOME_POINT]: homeSlot.receiver(), [WORKBENCH_TITLEBAR_MENU_POINT]: titlebarMenu.receiver(), [WORKBENCH_VIEW_TITLE_POINT]: viewTitle.receiver()},
                 contributions: {
                     [SETTINGS_CHOICES_POINT]: {[THEME_CHOICES_PROVIDER]: {source: () => computed(() => ({status: "ready" as const, items: themes.list.map((entry) => ({value: entry.id, label: entry.plugin === USER_THEME_PLUGIN ? `${text.t(entry.declaration.title)} · ${text.t(workbenchText("themes.mine"))}` : text.t(entry.declaration.title)}))}))}},
                     [WORKBENCH_ACTIVITYBAR_ITEMS_POINT]: {[PROFILE_ITEM]: NO_IMPLEMENTATION},

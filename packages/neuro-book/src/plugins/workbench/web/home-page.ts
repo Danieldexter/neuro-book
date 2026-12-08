@@ -35,6 +35,8 @@ export interface WorkbenchPageParts {
     readonly renderNotifications: () => VNode;
     /** 页面浮层（`workbench.overlays`）：首页与工作台页都挂，每个页面一份。 */
     readonly renderOverlays: () => VNode;
+    /** 皮肤动态舞台（`workbench.theme-stages`，docs/specs/theme/skins.md 输出 21）：随激活皮肤按需挂卸，首页与工作台页共用。 */
+    readonly renderStage?: () => VNode;
     readonly projectName: string | null;
     /** 首页贡献；只有 `/` 页在没有项目时用它。 */
     readonly home: HomeSource;
@@ -144,7 +146,7 @@ function page(name: string, parts: WorkbenchPageParts, frame: {readonly document
                     ...(parts.projectName === null ? {} : {"data-workbench-project": parts.projectName}),
                     ...(homeShown.value && current !== null ? {"data-workbench-home": current.id} : {}),
                     ...(rendered ? {"data-page-rendered": ""} : {}),
-                }, [documentNode, body, parts.renderOverlays(), parts.renderCommandHost(), parts.renderNotifications()]);
+                }, [documentNode, parts.renderStage?.() ?? null, body, parts.renderOverlays(), parts.renderCommandHost(), parts.renderNotifications()]);
             };
         },
     });

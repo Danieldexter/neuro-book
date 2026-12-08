@@ -6,15 +6,16 @@
 
 import type {AllowedComponentProps, Component, ComponentCustomProps, VNodeProps} from "vue";
 
+import {boundComponent} from "nbook/ui/bound-component";
 import {WORKBENCH_STATUSBAR_ITEMS_POINT} from "nbook/plugins/workbench/shared/items";
 import type {ItemDeclaration} from "nbook/plugins/workbench/shared/items";
 import type {Written} from "nbook/shared/convention-keys";
-import {WORKBENCH_THEME_SCENES_POINT} from "nbook/plugins/workbench/shared/theme-points";
+import {WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT} from "nbook/plugins/workbench/shared/theme-points";
 import type {SceneProviderImplementation} from "nbook/plugins/workbench/shared/theme-points";
-import type {SceneProviderDeclaration} from "nbook/plugins/workbench/shared/themes";
+import type {SceneProviderDeclaration, StageProviderDeclaration} from "nbook/plugins/workbench/shared/themes";
 import {OPEN_VIEW_COMMAND, WORKBENCH_VIEWS_POINT} from "nbook/plugins/workbench/shared/views";
 import type {ViewDeclaration, WrittenViewDeclaration} from "nbook/plugins/workbench/shared/views";
-import type {ItemImplementation} from "nbook/plugins/workbench/web/contracts";
+import type {ItemImplementation, ThemeStageImplementation} from "nbook/plugins/workbench/web/contracts";
 import {viewContribution} from "nbook/plugins/workbench/web/view-contribution";
 
 import type {CommandHelper} from "./command-helpers";
@@ -135,5 +136,34 @@ export function sceneProvider<const Id extends string, const Name extends string
         where: "browser",
         activationEvents: [],
         implement: (implementation) => bound(WORKBENCH_THEME_SCENES_POINT, id, implementation),
+    };
+}
+
+export interface StageProviderHelper<Id extends string, Load extends ComponentLoad> extends ContributionHelper<typeof WORKBENCH_THEME_STAGES_POINT, Id, StageProviderDeclaration> {
+    readonly where: "browser";
+    /** `props` 在渲染时求值、作为舞台组件的属性，读响应式的值时舞台随之更新。组件另收宿主给的只读 `context`。 */
+    implement(props?: () => PropsOf<Load>): BoundImplementation<typeof WORKBENCH_THEME_STAGES_POINT, Id>;
+}
+
+/**
+ * 皮肤动态舞台提供者（docs/specs/theme/skins.md 输出 21）：主题在声明里写 `stageProvider: "<这里的贡献 id>"`，
+ * 仅当该主题激活或预览时由工作台加载并挂载 `load` 交出的组件。入口需写 `activationEvents: ["onStartup"]`。
+ */
+export function stageProvider<const Id extends string, const Name extends string, const Load extends ComponentLoad>(plugin: PluginBuilder<Id>, options: {
+    readonly name: Name;
+    readonly title?: StageProviderDeclaration["title"];
+    readonly load: Load;
+} & ShortNameRule<Name>): StageProviderHelper<`${Id}.${Name}`, Load> {
+    const id = contributionId(plugin.id, options.name, "舞台提供者");
+    return {
+        id,
+        contribution: {capability: WORKBENCH_THEME_STAGES_POINT, id, declaration: options.title === undefined ? {} : {title: options.title}},
+        where: "browser",
+        activationEvents: [],
+        implement: (props) => bound<typeof WORKBENCH_THEME_STAGES_POINT, `${Id}.${Name}`>(
+            WORKBENCH_THEME_STAGES_POINT,
+            id,
+            boundComponent("PluginThemeStage", options.load, props as (() => Readonly<Record<string, unknown>>) | undefined) satisfies ThemeStageImplementation,
+        ),
     };
 }

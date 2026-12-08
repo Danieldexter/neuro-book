@@ -5,13 +5,13 @@
  * 规则同 `index.ts`：只再导出已有实现，每一项都是兼容范围内的承诺。
  */
 
-export {sceneProvider, statusItem, view} from "./workbench-helpers";
-export type {PropsOf, SceneProviderHelper, StatusItemHelper, ViewHelper} from "./workbench-helpers";
+export {sceneProvider, stageProvider, statusItem, view} from "./workbench-helpers";
+export type {PropsOf, SceneProviderHelper, StageProviderHelper, StatusItemHelper, ViewHelper} from "./workbench-helpers";
 
-// 主题与场景提供者（docs/specs/theme/skins.md）：主题是顶层声明，写进 `plugin.descriptor([…])`；提供者是浏览器入口的贡献。
-export {WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEMES_POINT} from "nbook/plugins/workbench/shared/theme-points";
-export type {SceneProviderImplementation, SceneRequest, SceneResult} from "nbook/plugins/workbench/shared/theme-points";
-export type {ThemeDeclaration} from "nbook/plugins/workbench/shared/themes";
+// 主题、场景提供者与动态舞台提供者（docs/specs/theme/skins.md）：主题是顶层声明，写进 `plugin.descriptor([…])`；提供者是浏览器入口的贡献。
+export {WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT, WORKBENCH_THEMES_POINT} from "nbook/plugins/workbench/shared/theme-points";
+export type {SceneProviderImplementation, SceneRequest, SceneResult, ThemeStageContext, ThemeStageLedge} from "nbook/plugins/workbench/shared/theme-points";
+export type {ThemeDeclaration, ThemeGlassLook} from "nbook/plugins/workbench/shared/themes";
 
 export {WORKBENCH_STATUSBAR_ITEMS_POINT} from "nbook/plugins/workbench/shared/items";
 export type {ItemDeclaration} from "nbook/plugins/workbench/shared/items";
@@ -21,4 +21,4 @@ export type {ViewDeclaration, ViewLocation} from "nbook/plugins/workbench/shared
 // 视图容器（docs/specs/workbench/views.md 输出 15、16）：只有声明，是顶层声明，写进 `plugin.descriptor([…])`；视图的 `container` 写它的贡献 id。
 export {WORKBENCH_VIEW_CONTAINERS_POINT} from "nbook/plugins/workbench/shared/views";
 export type {ViewContainerDeclaration} from "nbook/plugins/workbench/shared/views";
-export type {ItemImplementation, ViewContext, ViewImplementation} from "nbook/plugins/workbench/web/contracts";
+export type {ItemImplementation, ThemeStageImplementation, ViewContext, ViewImplementation} from "nbook/plugins/workbench/web/contracts";
