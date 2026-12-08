@@ -657,7 +657,7 @@ defineExpose({
                         v-else
                         class="workbench-surface__card"
                         :data-shell-card="node.id"
-                        :data-nb-snow-ledge="node.id === slotPanel ? undefined : 'shell-card'"
+                        :data-nb-snow-ledge="node.id !== slotPanel && roleOf(node.id) !== null ? 'shell-card' : undefined"
                         :data-shell-join="joinOf(node.id)"
                         :data-shell-join-seam="barSeamOf(node.id)"
                         :data-shell-cap="capOf(node.id)"

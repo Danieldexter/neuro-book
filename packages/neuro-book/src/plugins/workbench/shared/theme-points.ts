@@ -31,12 +31,23 @@ export interface SceneProviderImplementation {
 /** 视口内一块可承接积雪或动态装饰的玻璃卡片几何快照（相对视口坐标，单位 CSS px）。 */
 export interface ThemeStageLedge {
     readonly id: string;
-    readonly kind: "shell-card" | "book-card" | "dialog" | "popover";
+    readonly kind: "shell-card" | "book-card" | "notice-card" | "dialog" | "popover";
     readonly left: number;
     readonly top: number;
     readonly width: number;
     readonly height: number;
+    /** 左上圆角半径（CSS px）；拼接的直边为 0。 */
     readonly radius: number;
+    /** 右上圆角半径（CSS px）；缺省与 `radius` 相同，拼接的直边为 0。 */
+    readonly radiusRight?: number;
+}
+
+/** 视口内的只读矩形（用于正文阅读区飘雪避让等）。 */
+export interface ThemeStageRect {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
 }
 
 /** 工作台交给皮肤动态舞台组件的只读上下文（docs/specs/theme/skins.md 输出 21）。 */
@@ -50,6 +61,8 @@ export interface ThemeStageContext {
     readonly zIndex: {readonly foreground: number};
     /** 读取此刻视口内可见的玻璃承接面只读矩形，不暴露宿主 DOM 节点。 */
     readLedges(): ReadonlyArray<ThemeStageLedge>;
+    /** 读取此刻视口内可见的正文阅读区只读矩形，供舞台压低阅读区上方的动效干扰。 */
+    readReadingZones?(): ReadonlyArray<ThemeStageRect>;
 }
 
 export const MAX_SCENE_BYTES = 4 * 1024 * 1024;

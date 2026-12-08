@@ -9,7 +9,7 @@ import {describe, expect, it, vi} from "vitest";
 
 import type {ThemeStageContext} from "../shared/theme-points";
 import type {ThemeStageProvider} from "./stage-providers";
-import {createThemeStageHost} from "./theme-stage-host";
+import {clipLedgeAgainstOccluders, createThemeStageHost} from "./theme-stage-host";
 
 describe("createThemeStageHost", () => {
     it("按激活皮肤挂载与卸载舞台组件，并透传响应式 appearance、working、zIndex 与 readLedges", async () => {
@@ -137,5 +137,18 @@ describe("createThemeStageHost", () => {
         await nextTick();
         expect(wrapper.find("[data-late]").exists()).toBe(false);
         wrapper.unmount();
+    });
+
+    it("clipLedgeAgainstOccluders 裁掉被对话框遮挡的底层卡片上沿，保留两侧未遮挡部分", () => {
+        const card = {id: "editor", kind: "shell-card" as const, left: 100, top: 50, width: 800, height: 600, radius: 12, radiusRight: 12};
+        const dialog = {left: 300, top: 30, right: 700, bottom: 500};
+        const clipped = clipLedgeAgainstOccluders(card, [dialog]);
+        expect(clipped).toEqual([
+            {...card, id: "editor#0", left: 100, width: 200, radius: 12, radiusRight: 0},
+            {...card, id: "editor#1", left: 700, width: 200, radius: 0, radiusRight: 12},
+        ]);
+        // 对话框自己不被裁切
+        const ownDialog = {id: "dlg", kind: "dialog" as const, left: 300, top: 30, width: 400, height: 470, radius: 12, radiusRight: 12};
+        expect(clipLedgeAgainstOccluders(ownDialog, [dialog])).toEqual([ownDialog]);
     });
 });

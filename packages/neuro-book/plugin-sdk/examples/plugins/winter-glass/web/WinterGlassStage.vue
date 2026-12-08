@@ -10,10 +10,10 @@
 
 import {onBeforeUnmount, onMounted, ref, watch} from "vue";
 
-import type {ThemeStageContext} from "@notnotype/nb-plugin-sdk/workbench";
+import type {ThemeStageContext, ThemeStageRect} from "@notnotype/nb-plugin-sdk/workbench";
 
 import type {SnowMode, SnowRate} from "../shared/contracts";
-import {BIN_WIDTH, cornerFactor, SnowWorld} from "./snow-physics";
+import {BIN_WIDTH, cornerFactor, glassEdgeOffsetY, SnowWorld} from "./snow-physics";
 import type {SnowFlake, SnowLedgeState} from "./snow-physics";
 
 defineOptions({name: "WinterGlassStage"});
@@ -37,6 +37,7 @@ const pointer = {x: -999, y: -999, vx: 0, vy: 0, active: false};
 let rafId: number | null = null;
 let lastTime = 0;
 let lastLedgeSync = 0;
+let readingZones: ReadonlyArray<ThemeStageRect> = [];
 let mounted = false;
 
 function shouldAnimate(): boolean {
@@ -64,19 +65,29 @@ function resizeCanvases(): void {
     if (props.snowMode === "snow-ledge") {
         world.syncLedges(props.context.readLedges(), world.ledges.size === 0);
     }
+    readingZones = props.context.readReadingZones?.() ?? [];
+}
+
+function insideReadingZone(x: number, y: number): boolean {
+    for (const zone of readingZones) {
+        if (x >= zone.left && x <= zone.right && y >= zone.top && y <= zone.bottom) return true;
+    }
+    return false;
 }
 
 function drawFlakes(ctx: CanvasRenderingContext2D, flakes: ReadonlyArray<SnowFlake>, isLight: boolean): void {
     const baseRgb = isLight ? "92, 134, 178" : "242, 249, 255";
     for (const f of flakes) {
-        const alpha = isLight ? f.alpha * 0.82 : f.alpha;
+        const baseAlpha = isLight ? f.alpha * 0.82 : f.alpha;
+        // 正文阅读区上方雪花不透明度压低 50%，避免干扰长文码字视线。
+        const alpha = insideReadingZone(f.x, f.y) ? baseAlpha * 0.48 : baseAlpha;
         if (f.soft) {
-            const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.1);
+            const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.2);
             grad.addColorStop(0, `rgba(${baseRgb}, ${alpha})`);
             grad.addColorStop(1, `rgba(${baseRgb}, 0)`);
             ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.arc(f.x, f.y, f.r * 2.1, 0, Math.PI * 2);
+            ctx.arc(f.x, f.y, f.r * 2.2, 0, Math.PI * 2);
             ctx.fill();
         } else {
             ctx.fillStyle = `rgba(${baseRgb}, ${alpha})`;
@@ -87,75 +98,128 @@ function drawFlakes(ctx: CanvasRenderingContext2D, flakes: ReadonlyArray<SnowFla
     }
 }
 
+/**
+ * 绘制一段紧贴玻璃圆弧的半透霜雪：
+ * 1. 基线沿 `glassEdgeOffsetY` 精确贴合卡片的左上/右上真实圆弧（直边拼接处平滑贯通，圆角处顺弧自然收薄、绝不悬空探出）；
+ * 2. 去掉生硬的整圈白描边，改用三层光学层次融入通透毛玻璃：
+ *    ① 贴着玻璃顶缘的 2.5px 极淡冰霜凝结底雾；
+ *    ② 半透霜白→冰蓝融雪渐变主体 + 柔和冷蓝 AO 贴合投影（底部渐隐融进玻璃顶部高光，不再像实心白贴纸）；
+ *    ③ 仅在顶脊画一条极淡的冷白月光高光丝与稀疏雪晶微闪。
+ */
 function drawSnowSegment(ctx: CanvasRenderingContext2D, ledge: SnowLedgeState, s: number, e: number, isLight: boolean, t: number): void {
     const b = ledge.bins;
     if (e - s < 1) return;
     const n = b.length;
-    const baseY = ledge.y + 1.4;
-    let peak = 2;
+    const rL = ledge.radiusLeft;
+    const rR = ledge.radiusRight;
+    // 在陡峭的圆角侧壁外端略微内缩，防止积雪越过玻璃圆角轮廓悬空。
+    const minLocalX = rL * 0.24;
+    const maxLocalX = Math.max(minLocalX + BIN_WIDTH, ledge.w - rR * 0.24);
+
+    const points: Array<{x: number; edgeY: number; topY: number; h: number; cf: number}> = [];
+    let peak = 1.6;
     for (let i = s; i <= e; i += 1) {
-        const h = b[i] ?? 0;
+        const localX = Math.min(maxLocalX, Math.max(minLocalX, (i + 0.5) * BIN_WIDTH));
+        const cf = cornerFactor(i, n, rL, rR);
+        const h = (b[i] ?? 0) * cf;
         if (h > peak) peak = h;
+        const edgeY = ledge.y + glassEdgeOffsetY(localX, ledge.w, rL, rR) + 1.2;
+        points.push({x: ledge.x + localX, edgeY, topY: edgeY - h, h, cf});
     }
+    if (points.length < 2) return;
+
+    const first = points[0]!;
+    const last = points[points.length - 1]!;
+    const minTopY = Math.min(...points.map((p) => p.topY));
+    const maxEdgeY = Math.max(...points.map((p) => p.edgeY));
 
     ctx.save();
-    ctx.beginPath();
-    const x0 = ledge.x + s * BIN_WIDTH;
-    const xEnd = ledge.x + (e + 1) * BIN_WIDTH;
-    ctx.moveTo(x0, baseY);
 
-    let prevX = x0;
-    let prevY = baseY - (b[s] ?? 0) * cornerFactor(s, n, ledge.radius) * 0.55;
-    ctx.lineTo(prevX, prevY);
-    for (let i = s + 1; i <= e; i += 1) {
-        const cf = 0.22 + 0.78 * cornerFactor(i, n, ledge.radius);
-        const currX = ledge.x + (i + 0.5) * BIN_WIDTH;
-        const currY = baseY - (b[i] ?? 0) * cf;
-        ctx.quadraticCurveTo(prevX, prevY, (prevX + currX) * 0.5, (prevY + currY) * 0.5);
-        prevX = currX;
-        prevY = currY;
+    // ① 玻璃顶缘薄霜凝结层（先结霜、再落雪，桥接毛玻璃高光与雪体）
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.edgeY);
+    for (let i = 1; i < points.length; i += 1) {
+        const prev = points[i - 1]!;
+        const curr = points[i]!;
+        ctx.quadraticCurveTo(prev.x, prev.edgeY, (prev.x + curr.x) * 0.5, (prev.edgeY + curr.edgeY) * 0.5);
     }
-    ctx.lineTo(xEnd, baseY - (b[e] ?? 0) * cornerFactor(e, n, ledge.radius) * 0.45);
-    ctx.lineTo(xEnd, baseY + 0.8);
-    for (let i = e; i >= s; i -= 1) {
-        const cf = cornerFactor(i, n, ledge.radius);
-        const cx = ledge.x + (i + 0.5) * BIN_WIDTH;
-        const overhang = Math.min(2.4, (b[i] ?? 0) * 0.22) * cf * (0.68 + 0.32 * Math.sin(i * 0.85 + ledge.shimmerSeed));
-        ctx.lineTo(cx, baseY + overhang);
+    ctx.lineTo(last.x, last.edgeY);
+    const frostGrad = ctx.createLinearGradient(first.x, 0, last.x, 0);
+    const frostColor = isLight ? "rgba(255, 255, 255, 0.42)" : "rgba(196, 230, 255, 0.22)";
+    frostGrad.addColorStop(0, rL > 0 ? "rgba(196, 230, 255, 0)" : frostColor);
+    frostGrad.addColorStop(0.08, frostColor);
+    frostGrad.addColorStop(0.92, frostColor);
+    frostGrad.addColorStop(1, rR > 0 ? "rgba(196, 230, 255, 0)" : frostColor);
+    ctx.strokeStyle = frostGrad;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    // ② 半透霜雪主体轮廓（顶脊平滑贝塞尔曲线，底沿紧贴玻璃圆弧带极微 0.5~1.1px 融霜过渡）
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.edgeY);
+    ctx.lineTo(first.x, first.edgeY - first.h * 0.45);
+    for (let i = 1; i < points.length; i += 1) {
+        const prev = points[i - 1]!;
+        const curr = points[i]!;
+        ctx.quadraticCurveTo(prev.x, prev.topY, (prev.x + curr.x) * 0.5, (prev.topY + curr.topY) * 0.5);
+    }
+    ctx.lineTo(last.x, last.edgeY - last.h * 0.45);
+    ctx.lineTo(last.x, last.edgeY);
+    for (let i = points.length - 1; i >= 0; i -= 1) {
+        const p = points[i]!;
+        const melt = Math.min(1.15, p.h * 0.16) * p.cf * (0.7 + 0.3 * Math.sin(i * 0.9 + ledge.shimmerSeed));
+        ctx.lineTo(p.x, p.edgeY + melt);
     }
     ctx.closePath();
 
-    const grad = ctx.createLinearGradient(0, baseY - peak - 1, 0, baseY + 3);
+    const bodyGrad = ctx.createLinearGradient(0, minTopY - 0.5, 0, maxEdgeY + 2);
     if (isLight) {
-        grad.addColorStop(0, "rgba(255, 255, 255, 0.98)");
-        grad.addColorStop(0.58, "rgba(241, 247, 254, 0.94)");
-        grad.addColorStop(1, "rgba(203, 213, 225, 0.86)");
+        bodyGrad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+        bodyGrad.addColorStop(0.58, "rgba(232, 243, 253, 0.72)");
+        bodyGrad.addColorStop(1, "rgba(176, 206, 234, 0.16)");
     } else {
-        grad.addColorStop(0, "rgba(252, 254, 255, 0.96)");
-        grad.addColorStop(0.58, "rgba(228, 240, 252, 0.90)");
-        grad.addColorStop(1, "rgba(203, 213, 225, 0.68)");
+        bodyGrad.addColorStop(0, "rgba(232, 244, 255, 0.78)");
+        bodyGrad.addColorStop(0.55, "rgba(196, 222, 246, 0.52)");
+        bodyGrad.addColorStop(1, "rgba(148, 190, 230, 0.10)");
     }
 
-    // 冷蓝色接触投影（AO），让积雪有厚度并真正压在玻璃上沿。
-    ctx.shadowColor = isLight ? "rgba(30, 64, 108, 0.24)" : "rgba(6, 18, 36, 0.52)";
-    ctx.shadowBlur = 5.5;
+    // 柔和冷蓝 AO 贴合投影，让雪轻压在毛玻璃上而不显脏重。
+    ctx.shadowColor = isLight ? "rgba(34, 72, 118, 0.18)" : "rgba(5, 16, 34, 0.45)";
+    ctx.shadowBlur = 4;
     ctx.shadowOffsetY = 3;
-    ctx.fillStyle = grad;
+    ctx.fillStyle = bodyGrad;
     ctx.fill();
 
+    // ③ 仅在顶脊画极细冷白月光高光丝（底边不描边，消除贴纸切边感）
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
-    ctx.strokeStyle = isLight ? "rgba(255, 255, 255, 0.95)" : "rgba(240, 248, 255, 0.62)";
-    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.edgeY - first.h * 0.45);
+    for (let i = 1; i < points.length; i += 1) {
+        const prev = points[i - 1]!;
+        const curr = points[i]!;
+        ctx.quadraticCurveTo(prev.x, prev.topY, (prev.x + curr.x) * 0.5, (prev.topY + curr.topY) * 0.5);
+    }
+    ctx.lineTo(last.x, last.edgeY - last.h * 0.45);
+    const crestGrad = ctx.createLinearGradient(first.x, 0, last.x, 0);
+    const crestPeak = isLight ? "rgba(255, 255, 255, 0.88)" : "rgba(244, 250, 255, 0.48)";
+    crestGrad.addColorStop(0, "rgba(244, 250, 255, 0)");
+    crestGrad.addColorStop(0.12, crestPeak);
+    crestGrad.addColorStop(0.88, crestPeak);
+    crestGrad.addColorStop(1, "rgba(244, 250, 255, 0)");
+    ctx.strokeStyle = crestGrad;
+    ctx.lineWidth = 0.7;
     ctx.stroke();
 
-    for (let i = s + 2; i < e - 1; i += 7) {
-        const h = b[i] ?? 0;
-        if (h < 2.2) continue;
-        const sparkle = 0.22 + 0.5 * Math.max(0, Math.sin(t * 2.0 + i * 1.3 + ledge.shimmerSeed));
-        ctx.fillStyle = `rgba(255, 255, 255, ${sparkle})`;
+    // 稀疏微闪冰晶
+    for (let i = 2; i < points.length - 2; i += 8) {
+        const p = points[i]!;
+        if (p.h < 1.8) continue;
+        const sparkle = 0.18 + 0.42 * Math.max(0, Math.sin(t * 1.9 + i * 1.3 + ledge.shimmerSeed));
+        ctx.fillStyle = `rgba(248, 252, 255, ${sparkle})`;
         ctx.beginPath();
-        ctx.arc(ledge.x + i * BIN_WIDTH, baseY - h * 0.65, 0.9, 0, Math.PI * 2);
+        ctx.arc(p.x, p.edgeY - p.h * 0.62, 0.85, 0, Math.PI * 2);
         ctx.fill();
     }
     ctx.restore();
@@ -211,10 +275,11 @@ function tick(now: number): void {
     lastTime = now;
     const t = now / 1000;
 
-    // 每 250ms 节流同步一次可见卡片几何，兼顾分栏缩放、弹窗开关与 60fps 性能。
-    if (props.snowMode === "snow-ledge" && now - lastLedgeSync >= 250) {
+    // 每 250ms 节流同步一次可见卡片与正文阅读区几何，兼顾分栏缩放、弹窗开关与 60fps 性能。
+    if (now - lastLedgeSync >= 250) {
         lastLedgeSync = now;
-        world.syncLedges(props.context.readLedges(), world.ledges.size === 0);
+        if (props.snowMode === "snow-ledge") world.syncLedges(props.context.readLedges(), world.ledges.size === 0);
+        readingZones = props.context.readReadingZones?.() ?? [];
     }
 
     world.step(dt, t, props.snowMode, props.snowRate, pointer);
@@ -356,38 +421,26 @@ onBeforeUnmount(() => {
     <div class="winter-stage__bg" aria-hidden="true" data-winter-glass-bg :data-appearance="context.appearance.value">
         <svg v-if="!highContrast" class="winter-stage__bokeh" viewBox="0 0 1200 620" preserveAspectRatio="xMidYMid slice">
             <defs>
-                <radialGradient id="wg-bokeh-gold" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="#f5d061" stop-opacity="0.44" />
-                    <stop offset="52%" stop-color="#d4a23a" stop-opacity="0.14" />
-                    <stop offset="100%" stop-color="#d4a23a" stop-opacity="0" />
+                <radialGradient id="wg-glow-pine" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#1ca88a" stop-opacity="0.28" />
+                    <stop offset="55%" stop-color="#126e5c" stop-opacity="0.10" />
+                    <stop offset="100%" stop-color="#126e5c" stop-opacity="0" />
                 </radialGradient>
-                <radialGradient id="wg-bokeh-wine" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="#c93b47" stop-opacity="0.34" />
-                    <stop offset="55%" stop-color="#8c202a" stop-opacity="0.11" />
-                    <stop offset="100%" stop-color="#8c202a" stop-opacity="0" />
+                <radialGradient id="wg-glow-ice" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#3c9be0" stop-opacity="0.26" />
+                    <stop offset="55%" stop-color="#1f5d96" stop-opacity="0.10" />
+                    <stop offset="100%" stop-color="#1f5d96" stop-opacity="0" />
                 </radialGradient>
-                <radialGradient id="wg-bokeh-ice" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="#7cd4f6" stop-opacity="0.36" />
-                    <stop offset="55%" stop-color="#2574a9" stop-opacity="0.11" />
-                    <stop offset="100%" stop-color="#2574a9" stop-opacity="0" />
+                <radialGradient id="wg-glow-hearth" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#e5bc64" stop-opacity="0.20" />
+                    <stop offset="55%" stop-color="#b88430" stop-opacity="0.07" />
+                    <stop offset="100%" stop-color="#b88430" stop-opacity="0" />
                 </radialGradient>
-                <linearGradient id="wg-aurora" x1="0%" y1="0%" x2="100%" y2="30%">
-                    <stop offset="0%" stop-color="#1cb597" stop-opacity="0" />
-                    <stop offset="28%" stop-color="#1cb597" stop-opacity="0.22" />
-                    <stop offset="58%" stop-color="#3c8ce0" stop-opacity="0.18" />
-                    <stop offset="82%" stop-color="#d4b252" stop-opacity="0.10" />
-                    <stop offset="100%" stop-color="#1cb597" stop-opacity="0" />
-                </linearGradient>
             </defs>
-            <path d="M-60,120 C190,30 380,210 660,96 C880,10 1050,140 1280,68 L1280,240 C1030,295 850,175 630,255 C360,348 160,185 -60,260 Z" fill="url(#wg-aurora)" />
-            <circle cx="95" cy="130" r="145" fill="url(#wg-bokeh-gold)" />
-            <circle cx="240" cy="390" r="160" fill="url(#wg-bokeh-ice)" />
-            <circle cx="135" cy="525" r="125" fill="url(#wg-bokeh-wine)" />
-            <circle cx="995" cy="140" r="150" fill="url(#wg-bokeh-gold)" />
-            <circle cx="1110" cy="340" r="145" fill="url(#wg-bokeh-wine)" />
-            <circle cx="940" cy="495" r="160" fill="url(#wg-bokeh-ice)" />
-            <circle cx="610" cy="65" r="125" fill="url(#wg-bokeh-gold)" />
-            <path v-if="context.appearance.value === 'dark'" d="M0,620 L0,528 L38,476 L74,528 L118,452 L164,522 L210,468 L260,540 L340,502 L415,552 L520,520 L640,556 L770,506 L845,546 L912,464 L968,530 L1026,448 L1082,522 L1138,478 L1200,534 L1200,620 Z" fill="#051318" opacity="0.54" />
+            <!-- 三处大半径低透明冬夜氛围底光（冷松绿、冰湖蓝、极淡壁炉暖金），为悬浮毛玻璃提供柔和折射底光 -->
+            <circle cx="190" cy="150" r="290" fill="url(#wg-glow-pine)" />
+            <circle cx="980" cy="210" r="320" fill="url(#wg-glow-ice)" />
+            <circle cx="260" cy="540" r="260" fill="url(#wg-glow-hearth)" />
         </svg>
         <canvas ref="bgCanvas" class="winter-stage__canvas" />
     </div>
@@ -418,8 +471,8 @@ onBeforeUnmount(() => {
     inset: 0;
     width: 100%;
     height: 100%;
-    filter: blur(14px);
-    opacity: 0.92;
+    filter: blur(28px);
+    opacity: 0.95;
 }
 
 .winter-stage__bg[data-appearance="light"] .winter-stage__bokeh {

@@ -73,6 +73,14 @@ onBeforeUnmount(() => {
  * 样式压不过未分层的组件样式。严格遵守单层材质纪律：只在最外层卡片与浮层开一次模糊，卡片内部不再嵌套第二层 `backdrop-filter`。
  * 桌面原生磨砂窗口（`[data-window-backdrop]`）优先保留系统底纹，不叠第二层页面底纹。
  */
+:root[data-nb-skin-glass] {
+    /* 悬浮卡片之间留出 7px 呼吸间距与统一 12px 圆角，让冬夜极光底纹在缝隙间透出，并给卡片顶沿积雪留足安全区。 */
+    --shell-gap: 7px;
+    --shell-card-radius: 12px;
+    --editor-tabs-surface: color-mix(in srgb, var(--skin-glass-editor-surface, var(--panel-surface)) 58%, transparent);
+    --divider: color-mix(in srgb, var(--text-main) 7%, transparent);
+}
+
 :root[data-nb-skin-glass]:not([data-window-backdrop]) .nb-workbench-page {
     position: relative;
     isolation: isolate;
@@ -91,8 +99,16 @@ onBeforeUnmount(() => {
     backdrop-filter: var(--skin-glass-blur, none);
 }
 
-:root[data-nb-skin-glass] .workbench-surface__card[data-panel-role],
+/* 最外侧窄工具轨保持轻盈半透明，视觉退后，突出中间三栏主毛玻璃面板。 */
 :root[data-nb-skin-glass] .workbench-surface__card[data-shell-card="activitybar"],
+:root[data-nb-skin-glass] .workbench-surface__card[data-shell-card^="rail:"] {
+    background-color: color-mix(in srgb, var(--skin-glass-chrome-surface, var(--bg-sidebar)) 72%, transparent);
+    -webkit-backdrop-filter: var(--skin-glass-blur, none);
+    backdrop-filter: var(--skin-glass-blur, none);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
+}
+
+:root[data-nb-skin-glass] .workbench-surface__card[data-panel-role],
 :root[data-nb-skin-glass] .book-card {
     background-color: var(--skin-glass-card-surface, var(--panel-surface));
     background-image: var(--skin-glass-sheen, none);
@@ -123,12 +139,81 @@ onBeforeUnmount(() => {
     z-index: 2;
 }
 
-/* 正文护眼版心衬底：编辑区卡片可轻透，Markdown 正文列始终落在高可读哑光衬底上，与外框留出清晰纵深间距。 */
+/* 编辑器工具区弱化多余横向分割线；正文写作区垫高可读哑光护眼底板，放宽行高。 */
+:root[data-nb-skin-glass] .editor-group-head,
+:root[data-nb-skin-glass] [data-editor-breadcrumbs],
+:root[data-nb-skin-glass] [data-editor-toolbar-slot] {
+    border-color: rgba(255, 255, 255, 0.06);
+}
+
+:root[data-nb-skin-glass] .markdown-control-root {
+    --markdown-line-height: 1.82;
+}
+
 :root[data-nb-skin-glass] .markdown-control {
     margin-block: 12px;
     background-color: var(--skin-glass-paper-surface, transparent);
     border-radius: 12px;
     box-shadow: inset 0 1px 3px color-mix(in srgb, var(--shadow-color) 42%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--text-main) 6%, transparent);
+}
+
+/* 文件树选中项：冰透微光胶囊底 + 左侧 2px 暖金/酒红发光竖条 + 高对比冰白文字。 */
+:root[data-nb-skin-glass] .explorer-row[aria-selected="true"] {
+    position: relative;
+    background: color-mix(in srgb, var(--text-main) 9%, transparent);
+    color: var(--text-main);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-main) 12%, transparent);
+}
+
+:root[data-nb-skin-glass] .explorer-row[aria-selected="true"]::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, var(--status-warning, #f0cf72) 0%, var(--accent-main) 100%);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--status-warning, #f0cf72) 60%, transparent);
+    pointer-events: none;
+}
+
+/* 右侧模型提示卡：淡淡暖金描边 + 深色稳重磨砂底。 */
+:root[data-nb-skin-glass] .acv-notice-card {
+    background-color: color-mix(in srgb, var(--bg-panel) 78%, transparent);
+    border-color: color-mix(in srgb, var(--status-warning) 34%, transparent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 10px 26px -10px color-mix(in srgb, var(--shadow-color) 64%, transparent);
+}
+
+/* 右侧「试试这些」建议条：半透明玻璃卡片底 + 悬停微亮边框。 */
+:root[data-nb-skin-glass] .acv-welcome__starter,
+:root[data-nb-skin-glass] .acv-welcome__card {
+    background-color: color-mix(in srgb, var(--text-main) 4.5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-main) 9%, transparent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+    transition: background-color var(--motion-fast) var(--ease-layout), border-color var(--motion-fast) var(--ease-layout);
+}
+
+:root[data-nb-skin-glass] .acv-welcome__starter:hover,
+:root[data-nb-skin-glass] .acv-welcome__card:hover {
+    background-color: color-mix(in srgb, var(--text-main) 9%, transparent);
+    border-color: color-mix(in srgb, var(--text-main) 22%, transparent);
+}
+
+/* 克制圣诞酒红玻璃主操作按钮（如添加服务商、发送、主要确认操作）：替代平庸纯红实心块。 */
+:root[data-nb-skin-glass] button[class*="bg-[var(--accent-main)]"],
+:root[data-nb-skin-glass] .acv-composer__send:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-main) 78%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-inverse) 26%, var(--accent-main));
+    box-shadow: inset 0 1px 0 rgb(255 224 228 / 0.26), 0 4px 14px -3px color-mix(in srgb, var(--accent-main) 44%, transparent);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+}
+
+:root[data-nb-skin-glass] button[class*="bg-[var(--accent-main)]"]:hover:not(:disabled),
+:root[data-nb-skin-glass] .acv-composer__send:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-main) 88%, var(--text-inverse) 10%);
+    box-shadow: inset 0 1px 0 rgb(255 234 238 / 0.36), 0 6px 18px -3px color-mix(in srgb, var(--accent-main) 54%, transparent);
 }
 
 /* 冰晶裂纹输入框（`Look.glass.inputFrost`）：覆盖通用控件与对话输入框，只在左右两角画极细冰裂丝，中间输入区留白不遮挡，聚焦带冰蓝霜光。 */
@@ -160,8 +245,10 @@ onBeforeUnmount(() => {
     :root[data-nb-skin-glass] [data-shell-card="statusbar"],
     :root[data-nb-skin-glass] .workbench-surface__card[data-panel-role],
     :root[data-nb-skin-glass] .workbench-surface__card[data-shell-card="activitybar"],
+    :root[data-nb-skin-glass] .workbench-surface__card[data-shell-card^="rail:"],
     :root[data-nb-skin-glass] .workbench-surface__card[data-panel-role="editor"],
     :root[data-nb-skin-glass] .book-card,
+    :root[data-nb-skin-glass] .acv-notice-card,
     :root[data-nb-skin-glass] .nb-ui-popover-surface,
     :root[data-nb-skin-glass] .nb-ui-dialog-surface {
         -webkit-backdrop-filter: none !important;

@@ -10,7 +10,7 @@ export type {PropsOf, SceneProviderHelper, StageProviderHelper, StatusItemHelper
 
 // 主题、场景提供者与动态舞台提供者（docs/specs/theme/skins.md）：主题是顶层声明，写进 `plugin.descriptor([…])`；提供者是浏览器入口的贡献。
 export {WORKBENCH_THEME_SCENES_POINT, WORKBENCH_THEME_STAGES_POINT, WORKBENCH_THEMES_POINT} from "nbook/plugins/workbench/shared/theme-points";
-export type {SceneProviderImplementation, SceneRequest, SceneResult, ThemeStageContext, ThemeStageLedge} from "nbook/plugins/workbench/shared/theme-points";
+export type {SceneProviderImplementation, SceneRequest, SceneResult, ThemeStageContext, ThemeStageLedge, ThemeStageRect} from "nbook/plugins/workbench/shared/theme-points";
 export type {ThemeDeclaration, ThemeGlassLook} from "nbook/plugins/workbench/shared/themes";
 
 export {WORKBENCH_STATUSBAR_ITEMS_POINT} from "nbook/plugins/workbench/shared/items";

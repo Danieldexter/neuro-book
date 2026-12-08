@@ -12,8 +12,9 @@ import type {ThemeStageLedge} from "@notnotype/nb-plugin-sdk/workbench";
 import type {SnowMode, SnowRate} from "../shared/contracts";
 
 export const BIN_WIDTH = 4;
-export const MAX_SNOW_HEIGHT = 10.5;
-const MAX_LOOSE_PARTICLES = 260;
+/** 严格限制在 7px 卡片呼吸间距内的积雪临界高度，绝不向上溢出遮挡标题栏或文字。 */
+export const MAX_SNOW_HEIGHT = 5.6;
+const MAX_LOOSE_PARTICLES = 220;
 
 export const RATE_MULTIPLIER: Readonly<Record<SnowRate, number>> = {
     slow: 0.75,
@@ -54,16 +55,33 @@ export interface SnowLedgeState {
     x: number;
     y: number;
     w: number;
-    radius: number;
+    radiusLeft: number;
+    radiusRight: number;
     readonly bins: Float32Array;
     readonly shimmerSeed: number;
 }
 
-/** 圆角边缘 smoothstep 收薄系数（0..1），消除积雪贴纸感。 */
-export function cornerFactor(index: number, count: number, radius: number): number {
-    const edgeBins = Math.max(3, (radius * 1.35) / BIN_WIDTH);
-    const distFromEdge = Math.min(index + 0.5, count - 0.5 - index);
-    const t = Math.max(0, Math.min(1, distFromEdge / edgeBins));
+/** 计算贴合玻璃卡片真实顶边圆弧的竖向偏移（0 = 平直顶边；在圆角肩部沿真实圆弧向下弯曲）。 */
+export function glassEdgeOffsetY(localX: number, width: number, radiusLeft: number, radiusRight: number): number {
+    const rL = Math.max(0, Math.min(radiusLeft, width * 0.45));
+    const rR = Math.max(0, Math.min(radiusRight, width * 0.45));
+    if (rL > 0 && localX < rL) {
+        const dx = rL - Math.max(0, localX);
+        return rL - Math.sqrt(Math.max(0, rL * rL - dx * dx));
+    }
+    const fromRight = width - localX;
+    if (rR > 0 && fromRight < rR) {
+        const dx = rR - Math.max(0, fromRight);
+        return rR - Math.sqrt(Math.max(0, rR * rR - dx * dx));
+    }
+    return 0;
+}
+
+/** 圆角边缘 smoothstep 收薄系数（0..1）：独立按左右圆角半径收薄；拼接直边（radius = 0）保持饱满不断裂。 */
+export function cornerFactor(index: number, count: number, radiusLeft: number, radiusRight = radiusLeft): number {
+    const leftRatio = radiusLeft <= 0 ? 1 : Math.min(1, (index + 0.5) / Math.max(2.5, (radiusLeft * 1.45) / BIN_WIDTH));
+    const rightRatio = radiusRight <= 0 ? 1 : Math.min(1, (count - 0.5 - index) / Math.max(2.5, (radiusRight * 1.45) / BIN_WIDTH));
+    const t = Math.max(0, Math.min(leftRatio, rightRatio));
     return t * t * (3 - 2 * t);
 }
 
@@ -87,8 +105,9 @@ export class SnowWorld {
         this.width = Math.max(320, Math.round(width));
         this.height = Math.max(240, Math.round(height));
         const narrow = this.width < 768;
-        const targetBg = narrow ? 20 : 48;
-        const targetFg = narrow ? 10 : 24;
+        // 稀疏克制的三层景深飘雪：避免全屏密集噪点感，营造安静冬夜。
+        const targetBg = narrow ? 12 : 28;
+        const targetFg = narrow ? 6 : 14;
         if (this.bgFlakes.length !== targetBg) {
             this.bgFlakes = Array.from({length: targetBg}, () => this.#createFlake(false));
         }
@@ -103,12 +122,15 @@ export class SnowWorld {
             if (rect.width < 24 || rect.height < 24) continue;
             seen.add(rect.id);
             const count = Math.max(8, Math.floor(rect.width / BIN_WIDTH));
+            const rL = rect.radius;
+            const rR = rect.radiusRight ?? rect.radius;
             const existing = this.ledges.get(rect.id);
             if (existing !== undefined && existing.bins.length === count) {
                 existing.x = rect.left;
                 existing.y = rect.top;
                 existing.w = rect.width;
-                existing.radius = rect.radius;
+                existing.radiusLeft = rL;
+                existing.radiusRight = rR;
                 continue;
             }
             const bins = new Float32Array(count);
@@ -121,11 +143,12 @@ export class SnowWorld {
             } else if (seedInitial) {
                 const phaseA = this.#rand() * Math.PI * 2;
                 const phaseB = this.#rand() * Math.PI * 2;
+                const thinScale = rect.kind === "notice-card" ? 0.55 : 1;
                 for (let i = 0; i < count; i += 1) {
                     const u = i / Math.max(1, count - 1);
-                    const cf = cornerFactor(i, count, rect.radius);
-                    const wave = 2.6 + Math.sin(u * Math.PI * 2.4 + phaseA) * 0.9 + Math.cos(u * Math.PI * 5 + phaseB) * 0.4;
-                    bins[i] = Math.max(0.2, wave * (0.18 + 0.82 * cf));
+                    const cf = cornerFactor(i, count, rL, rR);
+                    const wave = (1.55 + Math.sin(u * Math.PI * 2.4 + phaseA) * 0.52 + Math.cos(u * Math.PI * 5 + phaseB) * 0.25) * thinScale;
+                    bins[i] = Math.max(0.12, wave * cf);
                 }
             }
             this.ledges.set(rect.id, {
@@ -134,7 +157,8 @@ export class SnowWorld {
                 x: rect.left,
                 y: rect.top,
                 w: rect.width,
-                radius: rect.radius,
+                radiusLeft: rL,
+                radiusRight: rR,
                 bins,
                 shimmerSeed: existing?.shimmerSeed ?? this.#rand() * 10,
             });
@@ -152,7 +176,7 @@ export class SnowWorld {
         for (let k = -2; k <= 2; k += 1) {
             const j = idx + k;
             if (j >= 0 && j < ledge.bins.length) {
-                const cf = 0.25 + 0.75 * cornerFactor(j, ledge.bins.length, ledge.radius);
+                const cf = 0.2 + 0.8 * cornerFactor(j, ledge.bins.length, ledge.radiusLeft, ledge.radiusRight);
                 ledge.bins[j] = (ledge.bins[j] ?? 0) + amount * (spread[k + 2] ?? 0) * cf;
             }
         }
@@ -242,10 +266,11 @@ export class SnowWorld {
     }
 
     #createFlake(isForeground: boolean): SnowFlake {
-        const depth = isForeground ? 2 : (this.#rand() < 0.58 ? 0 : 1);
-        const r = depth === 0 ? 1.1 + this.#rand() * 1.0 : depth === 1 ? 2.2 + this.#rand() * 1.9 : 1.3 + this.#rand() * 1.7;
-        const vy = depth === 0 ? 15 + this.#rand() * 14 : depth === 1 ? 26 + this.#rand() * 18 : 35 + this.#rand() * 22;
-        const alpha = depth === 0 ? 0.24 + this.#rand() * 0.22 : depth === 1 ? 0.40 + this.#rand() * 0.26 : 0.38 + this.#rand() * 0.28;
+        // 三层景深：远景 1~1.5px 极慢、中景 2~3px 柔和微光摇摆、少量近景 3.5~4.5px 径向散景模糊。
+        const depth = isForeground ? (this.#rand() < 0.68 ? 1 : 2) : (this.#rand() < 0.62 ? 0 : 1);
+        const r = depth === 0 ? 1.0 + this.#rand() * 0.5 : depth === 1 ? 2.0 + this.#rand() * 1.0 : 3.5 + this.#rand() * 1.0;
+        const vy = depth === 0 ? 10 + this.#rand() * 8 : depth === 1 ? 20 + this.#rand() * 12 : 30 + this.#rand() * 12;
+        const alpha = depth === 0 ? 0.18 + this.#rand() * 0.12 : depth === 1 ? 0.30 + this.#rand() * 0.16 : 0.22 + this.#rand() * 0.14;
         return {
             x: this.#rand() * this.width,
             y: this.#rand() * this.height,
@@ -253,8 +278,8 @@ export class SnowWorld {
             vy,
             vx: 0,
             alpha,
-            swayAmp: 8 + this.#rand() * 14,
-            swayFreq: 0.45 + this.#rand() * 0.72,
+            swayAmp: depth === 0 ? 4 + this.#rand() * 6 : 8 + this.#rand() * 12,
+            swayFreq: 0.40 + this.#rand() * 0.62,
             phase: this.#rand() * Math.PI * 2,
             soft: depth >= 1,
         };
@@ -341,7 +366,8 @@ export class SnowWorld {
                 this.edgeDropCount += 1;
             }
             for (let i = 2; i < n - 2; i += 1) {
-                const cap = MAX_SNOW_HEIGHT * (0.45 + 0.55 * cornerFactor(i, n, ledge.radius));
+                const limitScale = ledge.kind === "notice-card" ? 0.55 : 1;
+                const cap = MAX_SNOW_HEIGHT * limitScale * (0.42 + 0.58 * cornerFactor(i, n, ledge.radiusLeft, ledge.radiusRight));
                 if ((b[i] ?? 0) > cap) {
                     const dropAmount = 2.8 + this.#rand() * 2.0;
                     for (let k = -2; k <= 2; k += 1) {

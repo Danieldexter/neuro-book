@@ -27,7 +27,7 @@ import {checkContrast} from "nbook/ui/theme/contrast-checks";
 import {descriptor, WINTER_GLASS_THEME} from "../plugins/winter-glass/plugin";
 import {SHAKE_SNOW_COMMAND, snowModeSetting, TOGGLE_SNOW_COMMAND, WINTER_STAGE_PROVIDER, WINTER_THEME_ID} from "../plugins/winter-glass/shared/contracts";
 import {winterGlassBrowserPlugin} from "../plugins/winter-glass/web/plugin";
-import {cornerFactor, MAX_SNOW_HEIGHT, SnowWorld} from "../plugins/winter-glass/web/snow-physics";
+import {cornerFactor, glassEdgeOffsetY, MAX_SNOW_HEIGHT, SnowWorld} from "../plugins/winter-glass/web/snow-physics";
 import {serviceProbe} from "../testing/probes";
 import {Stage} from "../testing/stage";
 import {workbenchStandIn} from "../testing/workbench";
@@ -140,9 +140,14 @@ describe("冬夜极光玻璃 1D 积雪与扫雪物理核", () => {
             return (seed - 1) / 2147483646;
         };
         const sim = new SnowWorld(rand);
-        sim.syncLedges([{id: "sidebar", kind: "shell-card", left: 40, top: 100, width: 240, height: 400, radius: 14}], true);
+        sim.syncLedges([{id: "sidebar", kind: "shell-card", left: 40, top: 100, width: 240, height: 400, radius: 14, radiusRight: 0}], true);
         const ledge = sim.ledges.get("sidebar")!;
-        expect(cornerFactor(0, ledge.bins.length, ledge.radius)).toBeLessThan(cornerFactor(Math.floor(ledge.bins.length / 2), ledge.bins.length, ledge.radius));
+        expect(cornerFactor(0, ledge.bins.length, ledge.radiusLeft, ledge.radiusRight)).toBeLessThan(cornerFactor(Math.floor(ledge.bins.length / 2), ledge.bins.length, ledge.radiusLeft, ledge.radiusRight));
+        // 拼接直边（radiusRight = 0）右端不收薄、与相邻卡片无缝相接；圆角端沿真实圆弧向下弯曲。
+        expect(cornerFactor(ledge.bins.length - 1, ledge.bins.length, ledge.radiusLeft, ledge.radiusRight)).toBe(1);
+        expect(glassEdgeOffsetY(120, 240, 14, 0)).toBe(0);
+        expect(glassEdgeOffsetY(2, 240, 14, 0)).toBeGreaterThan(5);
+        expect(glassEdgeOffsetY(238, 240, 14, 0)).toBe(0);
 
         // 强制堆厚超过临界高度，推进若干帧验证自然滑落与雪团产生。
         ledge.bins.fill(MAX_SNOW_HEIGHT + 1.5);
