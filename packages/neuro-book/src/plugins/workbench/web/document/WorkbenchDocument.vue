@@ -123,15 +123,16 @@ onBeforeUnmount(() => {
     z-index: 2;
 }
 
-/* 正文护眼版心衬底：编辑区卡片可轻透，Markdown 正文列始终落在高可读哑光衬底上。 */
+/* 正文护眼版心衬底：编辑区卡片可轻透，Markdown 正文列始终落在高可读哑光衬底上，与外框留出清晰纵深间距。 */
 :root[data-nb-skin-glass] .markdown-control {
+    margin-block: 12px;
     background-color: var(--skin-glass-paper-surface, transparent);
     border-radius: 12px;
     box-shadow: inset 0 1px 3px color-mix(in srgb, var(--shadow-color) 42%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--text-main) 6%, transparent);
 }
 
-/* 冰晶裂纹输入框（`Look.glass.inputFrost`）：只在左右两角画极细冰裂丝，中间文字输入区留白不遮挡，聚焦带冰蓝霜光。 */
-:root[data-nb-skin-input-frost] .nb-ui-control {
+/* 冰晶裂纹输入框（`Look.glass.inputFrost`）：覆盖通用控件与对话输入框，只在左右两角画极细冰裂丝，中间输入区留白不遮挡，聚焦带冰蓝霜光。 */
+:root[data-nb-skin-input-frost] :is(.nb-ui-control, .acv-composer__frame) {
     background-image:
         url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M0,0 L16,7 L28,4 M16,7 L11,16 L19,21 M11,16 L3,24 M28,4 L36,9' fill='none' stroke='%23d8f1ff' stroke-opacity='0.34' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E"),
         url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M48,36 L32,29 L20,32 M32,29 L37,20 L29,15 M37,20 L45,12' fill='none' stroke='%23d8f1ff' stroke-opacity='0.30' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E");
@@ -141,14 +142,14 @@ onBeforeUnmount(() => {
     box-shadow: var(--inset-shadow), inset 0 1px 0 rgb(255 255 255 / 0.16);
 }
 
-:root[data-nb-skin-input-frost][data-nb-appearance="light"] .nb-ui-control {
+:root[data-nb-skin-input-frost][data-nb-appearance="light"] :is(.nb-ui-control, .acv-composer__frame) {
     background-image:
         url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M0,0 L16,7 L28,4 M16,7 L11,16 L19,21 M11,16 L3,24 M28,4 L36,9' fill='none' stroke='%233b7cb8' stroke-opacity='0.26' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E"),
         url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M48,36 L32,29 L20,32 M32,29 L37,20 L29,15 M37,20 L45,12' fill='none' stroke='%233b7cb8' stroke-opacity='0.22' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 
-:root[data-nb-skin-input-frost] .nb-ui-control:focus,
-:root[data-nb-skin-input-frost] .nb-ui-control:focus-within {
+:root[data-nb-skin-input-frost] :is(.nb-ui-control, .acv-composer__frame):focus,
+:root[data-nb-skin-input-frost] :is(.nb-ui-control, .acv-composer__frame):focus-within {
     border-color: rgba(147, 210, 255, 0.56);
     box-shadow: var(--inset-shadow), inset 0 1px 0 rgb(235 248 255 / 0.30), 0 0 0 3px rgba(125, 200, 255, 0.18);
 }
@@ -180,7 +181,7 @@ onBeforeUnmount(() => {
         box-shadow: none !important;
     }
 
-    :root[data-nb-skin-input-frost] .nb-ui-control {
+    :root[data-nb-skin-input-frost] :is(.nb-ui-control, .acv-composer__frame) {
         background-image: none !important;
     }
 }

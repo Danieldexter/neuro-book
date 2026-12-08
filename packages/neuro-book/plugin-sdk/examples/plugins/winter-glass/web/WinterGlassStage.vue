@@ -276,7 +276,7 @@ function onInputTyping(event: Event): void {
     if (!shouldAnimate()) return;
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
-    const control = target.closest(".nb-ui-control");
+    const control = target.closest(".nb-ui-control, .acv-composer__frame");
     if (!(control instanceof HTMLElement)) return;
     const rect = control.getBoundingClientRect();
     if (rect.width < 20 || rect.height < 10) return;

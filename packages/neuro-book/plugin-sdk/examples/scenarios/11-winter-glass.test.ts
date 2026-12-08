@@ -54,7 +54,7 @@ async function world() {
     cases += 1;
     const stage = new Stage(join(tmp, `case-${String(cases)}`));
     stages.push(stage);
-    const {router} = await stage.server({plugins: [definitionAt("server", descriptor)]});
+    const {router} = await stage.server({plugins: [definitionAt("server", descriptor, undefined)]});
     const workbench = workbenchStandIn();
     const probe = serviceProbe("example.winter-probe", "browser", [commandServiceKey, settingsKey]);
     const window = await stage.window(router, "w1", {
@@ -106,7 +106,7 @@ describe("场景 11：冬夜极光玻璃外部皮肤插件", () => {
         cases += 1;
         const stage = new Stage(join(tmp, `case-${String(cases)}`));
         stages.push(stage);
-        const {router} = await stage.server({plugins: [definitionAt("server", descriptor)]});
+        const {router} = await stage.server({plugins: [definitionAt("server", descriptor, undefined)]});
         const workbench = workbenchStandIn();
         const window = await stage.window(router, "w1", {plugins: [workbench.definition]});
 

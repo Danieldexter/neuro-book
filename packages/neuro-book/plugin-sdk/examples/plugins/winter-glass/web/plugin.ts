@@ -41,8 +41,8 @@ export const winterGlassBrowserPlugin = plugin.definition([plugin.entry({
 
         // 随入口代次自动退订，无需手动在 onStop 里解绑。
         settings.onDidChange((keys) => {
-            if (keys.includes(snowModeSetting.key)) snowMode.value = settings.get(snowModeSetting);
-            if (keys.includes(snowRateSetting.key)) snowRate.value = settings.get(snowRateSetting);
+            if (keys.has(snowModeSetting.key)) snowMode.value = settings.get(snowModeSetting);
+            if (keys.has(snowRateSetting.key)) snowRate.value = settings.get(snowRateSetting);
         });
 
         return {
@@ -60,7 +60,7 @@ export const winterGlassBrowserPlugin = plugin.definition([plugin.entry({
                     const current = settings.get(snowModeSetting);
                     const next = MODE_ORDER[(MODE_ORDER.indexOf(current) + 1) % MODE_ORDER.length] ?? "snow-ledge";
                     const result = await settings.update(snowModeSetting, next);
-                    if (!result.ok) return {ok: false, code: "update-failed", reason: `更新设置失败：${result.code}`};
+                    if (!result.ok) return {ok: false, code: "execution-error", reason: `更新设置失败：${result.code}`};
                     snowMode.value = next;
                     return ok(next);
                 }),
