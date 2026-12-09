@@ -6,6 +6,8 @@ import {shallowRef} from "@vue/reactivity";
 
 import type {ContributionDescriptor, ContributionReceiver} from "@notnotype/nb-runtime/plugins";
 
+import {composite, formatColor, parseColor} from "nbook/ui/theme/color";
+import type {Rgba} from "nbook/ui/theme/color";
 import type {ProductTheme} from "nbook/ui/theme/product-theme-shape";
 import {SKIN_VARS} from "nbook/ui/theme/skin-vars";
 
@@ -78,6 +80,17 @@ export function themeVars(entry: ThemeEntry, appearance: "light" | "dark", asset
         }
     }
     const inputFrost = glass?.inputFrost === true;
+    if (inputFrost) hasGlass = true;
+    if (hasGlass) {
+        // 无障碍强制实底回退色：把主题 `--bg-main` / `--bg-panel` 合成到保证不透明的宿主明暗基色，确保任何半透明或无法解析的底色都不会在回退后透底。
+        const fallbackBase: Rgba = appearance === "light" ? {r: 247, g: 250, b: 252, a: 1} : {r: 13, g: 21, b: 34, a: 1};
+        const parsedMain = look.colors?.["--bg-main"] === undefined ? null : parseColor(look.colors["--bg-main"]);
+        const solidMain = parsedMain === null ? fallbackBase : (parsedMain.a >= 1 ? parsedMain : composite(parsedMain, fallbackBase));
+        const parsedPanel = look.colors?.["--bg-panel"] === undefined ? null : parseColor(look.colors["--bg-panel"]);
+        const solidPanel = parsedPanel === null ? solidMain : (parsedPanel.a >= 1 ? parsedPanel : composite(parsedPanel, solidMain));
+        vars[SKIN_VARS.glassSolidMain] = formatColor(solidMain);
+        vars[SKIN_VARS.glassSolidPanel] = formatColor(solidPanel);
+    }
     // 工作中且写了工作态场景、并且它解析得出时用它；其余情形都是平常的场景图。
     const workingUrl = working && look.workingScene !== undefined ? assetUrl(plugin, look.workingScene) : null;
     // 提供者画好的图（已解码的对象 URL）优先；没有时是后备的静态图。

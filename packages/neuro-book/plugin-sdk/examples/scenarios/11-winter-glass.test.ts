@@ -4,7 +4,7 @@
  * 要说明的事：
  * - 主题声明（`workbench.themes`）带上 `Look.glass`（单层冰透毛玻璃 + `inputFrost` 冰裂输入框）与 `stageProvider`（`workbench.theme-stages`），
  *   亮暗两套 33 色全部满足 WCAG AA >= 4.5:1 对比度。
- * - 动态舞台提供者由浏览器入口交付（`onStartup`），入口停止时内核撤回实现；未选本主题时不加载组件代码。
+ * - 动态舞台提供者由浏览器入口交付（`onStartup`），入口停止时内核撤回实现；未选本主题时不执行组件加载回调也不挂载舞台。
  * - 设置项 `snowMode` 默认 `snow-ledge`（缓慢积雪 + 边沿滑落 + 鼠标扫雪），提供 `off` / `snow` / `snow-ledge` 三档，
  *   命令 `toggle-snow` 循环切换三档，`shake-snow` 抖落积雪。
  * - 1D 高度场物理核无 DOM 依赖：验证圆角收薄、持续积累、超载边沿滑落、鼠标扫雪扣减与扬粉、`off` 零推进与窄屏减半。
@@ -22,7 +22,9 @@ import {definitionAt} from "nbook/manifest";
 import {commandServiceKey} from "nbook/plugins/commands/shared/contracts";
 import {settingsKey} from "nbook/plugins/settings/shared/contracts";
 import {WORKBENCH_THEME_STAGES_POINT, WORKBENCH_THEMES_POINT} from "nbook/plugins/workbench/shared/theme-points";
-import {checkContrast} from "nbook/ui/theme/contrast-checks";
+import {clipLedgeAgainstOccluders} from "nbook/plugins/workbench/web/theme-stage-host";
+import {composite, contrast, parseColor} from "nbook/ui/theme/color";
+import {checkContrast, CONTRAST_KEYS} from "nbook/ui/theme/contrast-checks";
 
 import {descriptor, WINTER_GLASS_THEME} from "../plugins/winter-glass/plugin";
 import {SHAKE_SNOW_COMMAND, snowModeSetting, TOGGLE_SNOW_COMMAND, WINTER_STAGE_PROVIDER, WINTER_THEME_ID} from "../plugins/winter-glass/shared/contracts";
@@ -82,21 +84,44 @@ describe("场景 11：冬夜极光玻璃外部皮肤插件", () => {
 
         for (const look of [WINTER_GLASS_THEME.dark, WINTER_GLASS_THEME.light]) {
             const checks = checkContrast(look.colors ?? {});
-            const failed = checks.filter((item) => item.ok === false);
-            expect(failed).toEqual([]);
+            // 要求全部预期文字项均可解析且逐项通过（ok === true），绝不把无法计算的 ok: null 当作通过。
+            expect(checks.map((item) => item.key)).toEqual([...CONTRAST_KEYS]);
+            for (const item of checks) {
+                expect(item.ok).toBe(true);
+            }
+            // 另行核对真实玻璃合成底色（卡片面叠页面底、护眼版心叠编辑框、主按钮底配反色文字）均达到 WCAG AA >= 4.5:1。
+            const bgMain = parseColor(look.colors!["--bg-main"]!)!;
+            const cardOverMain = composite(parseColor(look.glass!.cardSurface!)!, bgMain);
+            const editorOverMain = composite(parseColor(look.glass!.editorSurface!)!, bgMain);
+            const paperOverEditor = composite(parseColor(look.glass!.paperSurface!)!, editorOverMain);
+            const textMain = parseColor(look.colors!["--text-main"]!)!;
+            const textSecondary = parseColor(look.colors!["--text-secondary"]!)!;
+            const textMuted = parseColor(look.colors!["--text-muted"]!)!;
+            const accentMain = parseColor(look.colors!["--accent-main"]!)!;
+            const textInverse = parseColor(look.colors!["--text-inverse"]!)!;
+            expect(contrast(textMain, cardOverMain)).toBeGreaterThanOrEqual(4.5);
+            expect(contrast(textSecondary, cardOverMain)).toBeGreaterThanOrEqual(4.5);
+            expect(contrast(textMuted, cardOverMain)).toBeGreaterThanOrEqual(4.5);
+            expect(contrast(textMain, paperOverEditor)).toBeGreaterThanOrEqual(4.5);
+            expect(contrast(textInverse, accentMain)).toBeGreaterThanOrEqual(4.5);
         }
     });
 
-    it("默认 snowMode 为 snow-ledge；toggle-snow 循环切换三档，shake-snow 返回成功", async () => {
+    it("默认 snowMode 为 snow-ledge；toggle-snow 顺序与并发执行均正确推进三档，shake-snow 返回成功", async () => {
         const {probe} = await world();
         const settings = probe.get(settingsKey);
         const commands = probe.get(commandServiceKey);
         expect(settings.get(snowModeSetting)).toBe("snow-ledge");
 
-        expect(await commands.execute(TOGGLE_SNOW_COMMAND, {})).toEqual({ok: true, value: "snow"});
-        expect(settings.get(snowModeSetting)).toBe("snow");
-        expect(await commands.execute(TOGGLE_SNOW_COMMAND, {})).toEqual({ok: true, value: "off"});
+        // 并发触发两次 toggle-snow：应按序推进 snow-ledge → snow → off，绝不丢失第二次操作。
+        const [first, second] = await Promise.all([
+            commands.execute(TOGGLE_SNOW_COMMAND, {}),
+            commands.execute(TOGGLE_SNOW_COMMAND, {}),
+        ]);
+        expect(first).toEqual({ok: true, value: "snow"});
+        expect(second).toEqual({ok: true, value: "off"});
         expect(settings.get(snowModeSetting)).toBe("off");
+
         expect(await commands.execute(TOGGLE_SNOW_COMMAND, {})).toEqual({ok: true, value: "snow-ledge"});
         expect(settings.get(snowModeSetting)).toBe("snow-ledge");
         expect(await commands.execute(SHAKE_SNOW_COMMAND, {})).toEqual({ok: true, value: null});
@@ -174,5 +199,28 @@ describe("冬夜极光玻璃 1D 积雪与扫雪物理核", () => {
 
         sim.shakeAll();
         expect(ledge.bins.reduce((acc, value) => acc + value, 0)).toBe(0);
+    });
+
+    it("弹窗遮住卡片中段再关闭后，卡片原高度场积雪完整保留且不穿透弹窗扫雪", () => {
+        const sim = new SnowWorld(() => 0.5);
+        const card = {id: "editor", kind: "shell-card" as const, left: 100, top: 60, width: 600, height: 500, radius: 12, radiusRight: 12, zOrder: 1};
+        sim.syncLedges([card], true);
+        const ledge = sim.ledges.get("editor")!;
+        ledge.bins.fill(2.0);
+        const totalBefore = ledge.bins.reduce((acc, value) => acc + value, 0);
+
+        // 打开弹窗遮住卡片中段 [260, 540]
+        const dialog = {id: "settings", zOrder: 90000001, left: 260, top: 40, right: 540, bottom: 480};
+        const clipped = clipLedgeAgainstOccluders(card, [dialog]);
+        sim.syncLedges([clipped], false);
+        expect(sim.ledges.get("editor")?.bins.reduce((acc, value) => acc + value, 0)).toBeCloseTo(totalBefore, 4);
+
+        // 在被弹窗遮住的中心处划过指针不应穿透扫雪
+        expect(sim.brushAt(400, 60, 24, 0)).toBe(false);
+        expect(sim.ledges.get("editor")?.bins.reduce((acc, value) => acc + value, 0)).toBeCloseTo(totalBefore, 4);
+
+        // 关闭弹窗后，原卡片整段积雪依然保留
+        sim.syncLedges([card], false);
+        expect(sim.ledges.get("editor")?.bins.reduce((acc, value) => acc + value, 0)).toBeCloseTo(totalBefore, 4);
     });
 });

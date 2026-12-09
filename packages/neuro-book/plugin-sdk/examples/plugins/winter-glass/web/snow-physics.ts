@@ -7,7 +7,7 @@
  * - 一键抖落（`shakeAll`）与输入框打字冰晶微闪（`spawnInputSparks`）。
  */
 
-import type {ThemeStageLedge} from "@notnotype/nb-plugin-sdk/workbench";
+import type {ThemeStageLedge, ThemeStageSpan} from "@notnotype/nb-plugin-sdk/workbench";
 
 import type {SnowMode, SnowRate} from "../shared/contracts";
 
@@ -57,8 +57,18 @@ export interface SnowLedgeState {
     w: number;
     radiusLeft: number;
     radiusRight: number;
+    zOrder: number;
+    visibleSpans: ReadonlyArray<ThemeStageSpan>;
     readonly bins: Float32Array;
     readonly shimmerSeed: number;
+}
+
+/** 判断某局部横向位置是否落在承接面的可见区间内（未被上方弹窗/浮层遮挡）。 */
+export function isLocalXVisible(ledge: Pick<SnowLedgeState, "visibleSpans">, localX: number): boolean {
+    for (const span of ledge.visibleSpans) {
+        if (localX >= span.start && localX <= span.end) return true;
+    }
+    return false;
 }
 
 /** 计算贴合玻璃卡片真实顶边圆弧的竖向偏移（0 = 平直顶边；在圆角肩部沿真实圆弧向下弯曲）。 */
@@ -125,12 +135,16 @@ export class SnowWorld {
             const rL = rect.radius;
             const rR = rect.radiusRight ?? rect.radius;
             const existing = this.ledges.get(rect.id);
+            const zOrder = rect.zOrder ?? 0;
+            const visibleSpans: ReadonlyArray<ThemeStageSpan> = rect.visibleSpans ?? [{start: 0, end: rect.width}];
             if (existing !== undefined && existing.bins.length === count) {
                 existing.x = rect.left;
                 existing.y = rect.top;
                 existing.w = rect.width;
                 existing.radiusLeft = rL;
                 existing.radiusRight = rR;
+                existing.zOrder = zOrder;
+                existing.visibleSpans = visibleSpans;
                 continue;
             }
             const bins = new Float32Array(count);
@@ -159,6 +173,8 @@ export class SnowWorld {
                 w: rect.width,
                 radiusLeft: rL,
                 radiusRight: rR,
+                zOrder,
+                visibleSpans,
                 bins,
                 shimmerSeed: existing?.shimmerSeed ?? this.#rand() * 10,
             });
@@ -189,6 +205,7 @@ export class SnowWorld {
         const brushRadius = 26;
         let brushedAny = false;
         for (const ledge of this.ledges.values()) {
+            if (ledge.visibleSpans.length === 0) continue;
             if (x < ledge.x - brushRadius || x > ledge.x + ledge.w + brushRadius) continue;
             if (y < ledge.y - 24 || y > ledge.y + 20) continue;
             const startIdx = Math.max(0, Math.floor((x - ledge.x - brushRadius) / BIN_WIDTH));
@@ -196,7 +213,9 @@ export class SnowWorld {
             const dir = vx >= 0 ? 1 : -1;
             let removedTotal = 0;
             for (let i = startIdx; i <= endIdx; i += 1) {
-                const cellX = ledge.x + (i + 0.5) * BIN_WIDTH;
+                const localX = (i + 0.5) * BIN_WIDTH;
+                if (!isLocalXVisible(ledge, localX)) continue;
+                const cellX = ledge.x + localX;
                 const dist = Math.abs(cellX - x);
                 const current = ledge.bins[i] ?? 0;
                 if (dist > brushRadius || current <= 0.22) continue;
@@ -301,11 +320,12 @@ export class SnowWorld {
             let landed = false;
             if (checkLanding) {
                 for (const ledge of this.ledges.values()) {
-                    if (nextX >= ledge.x + 2 && nextX <= ledge.x + ledge.w - 2) {
-                        const idx = Math.floor((nextX - ledge.x) / BIN_WIDTH);
+                    const localX = nextX - ledge.x;
+                    if (localX >= 2 && localX <= ledge.w - 2 && isLocalXVisible(ledge, localX)) {
+                        const idx = Math.floor(localX / BIN_WIDTH);
                         const topY = ledge.y - (ledge.bins[idx] ?? 0);
                         if (f.y <= topY + 2 && nextY >= topY - 1) {
-                            this.depositSnow(ledge, nextX - ledge.x, (0.38 + f.r * 0.24) * Math.min(2.2, 0.7 + speedFactor * 0.38));
+                            this.depositSnow(ledge, localX, (0.38 + f.r * 0.24) * Math.min(2.2, 0.7 + speedFactor * 0.38));
                             f.y = -f.r * 2 - this.#rand() * 24;
                             f.x = this.#rand() * this.width;
                             f.vx = 0;
@@ -333,10 +353,12 @@ export class SnowWorld {
         const passiveAdd = 0.18 * speedFactor * dt;
         const maxSlope = 0.62;
         for (const ledge of this.ledges.values()) {
+            if (ledge.visibleSpans.length === 0) continue;
             const b = ledge.bins;
             const n = b.length;
             if (this.#rand() < Math.min(0.8, 0.22 * speedFactor)) {
-                this.depositSnow(ledge, this.#rand() * ledge.w, passiveAdd * 2.0);
+                const localX = this.#rand() * ledge.w;
+                if (isLocalXVisible(ledge, localX)) this.depositSnow(ledge, localX, passiveAdd * 2.0);
             }
             for (let pass = 0; pass < 2; pass += 1) {
                 for (let i = 0; i < n - 1; i += 1) {

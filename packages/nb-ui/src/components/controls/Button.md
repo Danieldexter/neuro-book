@@ -57,7 +57,7 @@ type ButtonSlots = {
 };
 ```
 
-组件没有声明 Vue emits；点击、键盘等原生事件通过根 `<button>` 的原生事件与 attribute 使用。没有 `expose` API。未声明的 attribute、`class` 与 `style` 按 Vue 默认行为落到根 `<button>` 上；slot 只有默认插槽，没有具名扩展口。
+组件没有声明 Vue emits；点击、键盘等原生事件通过根 `<button>` 的原生事件与 attribute 使用。根 `<button>` 带 `data-nb-button-variant` 标明当前 `variant`。没有 `expose` API。未声明的 attribute、`class` 与 `style` 按 Vue 默认行为落到根 `<button>` 上；slot 只有默认插槽，没有具名扩展口。
 
 ## 状态
 

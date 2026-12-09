@@ -28,6 +28,12 @@ export interface SceneProviderImplementation {
     scene(request: SceneRequest, signal: AbortSignal): Promise<SceneResult>;
 }
 
+/** 承接面顶沿被上方弹窗/浮层裁切后仍可见的局部横向区间（相对 `left` 的 `[start, end]`，单位 CSS px）。 */
+export interface ThemeStageSpan {
+    readonly start: number;
+    readonly end: number;
+}
+
 /** 视口内一块可承接积雪或动态装饰的玻璃卡片几何快照（相对视口坐标，单位 CSS px）。 */
 export interface ThemeStageLedge {
     readonly id: string;
@@ -40,6 +46,10 @@ export interface ThemeStageLedge {
     readonly radius: number;
     /** 右上圆角半径（CSS px）；缺省与 `radius` 相同，拼接的直边为 0。 */
     readonly radiusRight?: number;
+    /** 实际叠放次序（综合 z-index 与文档顺序，越大越靠上）；用于重叠弹窗/浮层之间逐层裁切。 */
+    readonly zOrder?: number;
+    /** 被更高叠放次序的弹窗/浮层遮挡后仍可见的局部区间；未写表示整段 `[0, width]` 可见，空数组表示整段被遮挡。 */
+    readonly visibleSpans?: ReadonlyArray<ThemeStageSpan>;
 }
 
 /** 视口内的只读矩形（用于正文阅读区飘雪避让等）。 */

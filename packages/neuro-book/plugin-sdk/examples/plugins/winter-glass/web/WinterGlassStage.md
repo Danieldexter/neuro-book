@@ -8,7 +8,7 @@
 
 ## 布局
 
-- 背景层（`.winter-stage__bg`）固定铺满视口并落在工作台隔离层叠上下文的 `z-index: -1`，位于毛玻璃卡片之后供 `backdrop-filter` 实时采样；
+- 背景层（`.winter-stage__bg`）固定铺满视口并落在 `z-index: 0`，按文档顺序位于 `.nb-workbench-page` 底图之上、主内容根（`.workbench-shell-host` / `.bookshelf-page`）之下，不创建页面隔离上下文以免困住全局通知；
 - 前景层（`.winter-stage__fg`）经 `<Teleport to="body">` 挂到文档顶层，层级取 `context.zIndex.foreground`，严格 `pointer-events: none` 与 `aria-hidden="true"`，不占文档流、在 `390×844` 下自动减半雪花数量且零横向溢出。
 
 ## 交互

@@ -295,18 +295,22 @@ describe("生成的 SDK 包", () => {
         }
     }, 60_000);
 
-    it("作者 API 写错时，类型检查的诊断写明是哪一项：漏写、多写、浏览器助手写进服务端入口、视图属性名写错、没声明的依赖、设置项名、要参数的命令、没声明 remoteProvides", async () => {
+    it("作者 API 写错时，类型检查的诊断写明是哪一项：漏写、多写、浏览器助手写进服务端入口、视图属性名写错、舞台缺少必填属性、没声明的依赖、设置项名、要参数的命令、没声明 remoteProvides", async () => {
+        await writeFile(join(project, "src/RequiredStage.vue"), `<script setup lang="ts">\nimport type {ThemeStageContext} from "@notnotype/nb-plugin-sdk/workbench";\ndefineProps<{readonly context: ThemeStageContext; readonly mode: string}>();\n</script>\n<template><div /></template>\n`);
+        await writeFile(join(project, "src/OptionalStage.vue"), `<script setup lang="ts">\nimport type {ThemeStageContext} from "@notnotype/nb-plugin-sdk/workbench";\ndefineProps<{readonly context: ThemeStageContext; readonly mode?: string}>();\n</script>\n<template><div /></template>\n`);
         await writeFile(join(project, "src/wrong-entry.ts"), `import {definePlugin, hostClockKey, provideRemote, remoteService} from "@notnotype/nb-plugin-sdk";
 import {setting} from "@notnotype/nb-plugin-sdk/settings";
 import {Type} from "typebox";
 import {command} from "@notnotype/nb-plugin-sdk/commands";
-import {view} from "@notnotype/nb-plugin-sdk/workbench";
+import {stageProvider, view} from "@notnotype/nb-plugin-sdk/workbench";
 import HelloView from "./HelloView.vue";
 const plugin = definePlugin({id: "acme.hello", version: "1.0.0", locations: ["server", "browser"]});
 const say = command(plugin, {name: "say", title: "x", description: "x", effect: "write"});
 const ping = command(plugin, {name: "ping", title: "x", description: "x", effect: "read"});
 const panel = view(plugin, {name: "panel", title: "x", icon: "i-lucide-x", load: async () => HelloView});
 const lazyPanel = view(plugin, {name: "lazy", title: "x", icon: "i-lucide-x", load: () => import("./HelloView.vue")});
+const requiredStage = stageProvider(plugin, {name: "req", load: () => import("./RequiredStage.vue")});
+const optionalStage = stageProvider(plugin, {name: "opt", load: () => import("./OptionalStage.vue")});
 const echo = remoteService(plugin, {name: "echo", version: 1, provider: "server", callers: ["browser"], methods: {get: {input: Type.Object({}), output: Type.String(), effect: "read"}}});
 export const missing = plugin.entry({location: "server", contributions: {say, ping}, activate: () => ({contributions: {say: say.implement(() => ({ok: true, value: null}))}})});
 export const extra = plugin.entry({location: "server", contributions: {say}, activate: () => ({contributions: {say: say.implement(() => ({ok: true, value: null})), surplus: ping.implement(() => ({ok: true, value: null}))}})});
@@ -316,23 +320,31 @@ export const undeclared = plugin.entry({location: "server", activate: (context) 
 export const kebab = setting(plugin, {name: "daily-goal", schema: Type.Integer(), default: 0, title: "x"});
 export const needsArgs = command(plugin, {name: "add", title: "x", description: "x", effect: "write", args: Type.Object({words: Type.Integer()})});
 export const noProvides = plugin.entry({location: "server", activate: async () => ({remote: [provideRemote(echo, () => ({methods: {get: () => ({ok: true, value: "x"})}}))]})});
+export const stageMissingArgs = requiredStage.implement();
+export const stageOkOptional = optionalStage.implement();
+export const stageOkRequired = requiredStage.implement(() => ({mode: "snow"}));
 `);
         try {
             const result = Bun.spawnSync({cmd: ["node", join(project, "node_modules/vue-tsc/bin/vue-tsc.js"), "-p", project, "--pretty", "false"], cwd: project, stdout: "pipe"});
             // 一条诊断是“文件(行,列): error …”一行，加上它下面缩进的说明链。
             const diagnostics = result.stdout.toString().split(/\n(?=\S)/u);
             const at = (row: number): string => diagnostics.filter((text) => text.startsWith(`src/wrong-entry.ts(${String(row)},`)).join("\n");
-            expect(at(13)).toContain("'ping'");
-            expect(at(14)).toContain("多写的贡献实现：surplus");
-            expect(at(15)).toContain("只能写进浏览器入口：panel");
-            expect(at(16)).toContain("greting");
+            expect(at(15)).toContain("'ping'");
+            expect(at(16)).toContain("多写的贡献实现：surplus");
+            expect(at(17)).toContain("只能写进浏览器入口：panel");
+            expect(at(18)).toContain("greting");
             // 规则提前到编辑器：报错里写着问题与改法。
-            expect(at(17)).toContain("这个服务没有写进入口的 dependencies");
-            expect(at(18)).toContain("设置项名用小驼峰（点分段）：daily-goal");
-            expect(at(19)).toContain("命令参数有必填项");
-            expect(at(20)).toContain("入口没有声明 remoteProvides");
+            expect(at(19)).toContain("这个服务没有写进入口的 dependencies");
+            expect(at(20)).toContain("设置项名用小驼峰（点分段）：daily-goal");
+            expect(at(21)).toContain("命令参数有必填项");
+            expect(at(22)).toContain("入口没有声明 remoteProvides");
+            expect(at(23)).toContain("Expected 1 arguments, but got 0");
+            expect(at(24)).toBe("");
+            expect(at(25)).toBe("");
         } finally {
             await rm(join(project, "src/wrong-entry.ts"));
+            await rm(join(project, "src/RequiredStage.vue"));
+            await rm(join(project, "src/OptionalStage.vue"));
         }
     }, 60_000);
 
@@ -405,5 +417,5 @@ const DECLARED: Readonly<Record<string, ReadonlyArray<string>>> = {
     "settings": ["SETTINGS_CHOICES_POINT", "SETTINGS_PAGES_POINT", "SETTINGS_SECTIONS_POINT", "SectionHelper", "SettingDefinition", "SettingLayer", "SettingWriteResult", "SettingsChoicesDeclaration", "SettingsFailure", "SettingsPageDeclaration", "SettingsSectionCategory", "SettingsSectionDeclaration", "SettingsService", "defineSetting", "displayLocale", "section", "setting", "settingsChoicesEvent", "settingsKey"],
     "settings/browser": ["ChoicesHelper", "OptionSource", "SettingsChoicesImplementation", "SettingsPageActions", "SettingsPageContext", "SettingsPageHelper", "SettingsPageList", "SettingsPageWriteFailure", "SettingsRow", "SettingsSaveBar", "choices", "settingsPage"],
     "commands": ["COMMANDS_POINT", "CommandDeclaration", "CommandFailure", "CommandFailureCode", "CommandHelper", "CommandImplementation", "CommandResult", "CommandService", "command", "commandServiceKey"],
-    "workbench": ["ItemDeclaration", "ItemImplementation", "OPEN_VIEW_COMMAND", "PropsOf", "SceneProviderHelper", "SceneProviderImplementation", "SceneRequest", "SceneResult", "StageProviderHelper", "StatusItemHelper", "ThemeDeclaration", "ThemeGlassLook", "ThemeStageContext", "ThemeStageImplementation", "ThemeStageLedge", "ThemeStageRect", "ViewContainerDeclaration", "ViewContext", "ViewDeclaration", "ViewHelper", "ViewImplementation", "ViewLocation", "WORKBENCH_STATUSBAR_ITEMS_POINT", "WORKBENCH_THEMES_POINT", "WORKBENCH_THEME_SCENES_POINT", "WORKBENCH_THEME_STAGES_POINT", "WORKBENCH_VIEWS_POINT", "WORKBENCH_VIEW_CONTAINERS_POINT", "sceneProvider", "stageProvider", "statusItem", "view"],
+    "workbench": ["ItemDeclaration", "ItemImplementation", "OPEN_VIEW_COMMAND", "PropsOf", "SceneProviderHelper", "SceneProviderImplementation", "SceneRequest", "SceneResult", "StageProviderHelper", "StatusItemHelper", "ThemeDeclaration", "ThemeGlassLook", "ThemeStageContext", "ThemeStageImplementation", "ThemeStageLedge", "ThemeStageRect", "ThemeStageSpan", "ViewContainerDeclaration", "ViewContext", "ViewDeclaration", "ViewHelper", "ViewImplementation", "ViewLocation", "WORKBENCH_STATUSBAR_ITEMS_POINT", "WORKBENCH_THEMES_POINT", "WORKBENCH_THEME_SCENES_POINT", "WORKBENCH_THEME_STAGES_POINT", "WORKBENCH_VIEWS_POINT", "WORKBENCH_VIEW_CONTAINERS_POINT", "sceneProvider", "stageProvider", "statusItem", "view"],
 };

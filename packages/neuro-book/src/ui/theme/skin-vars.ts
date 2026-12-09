@@ -43,4 +43,7 @@ export const SKIN_VARS = {
     glassSheen: "--skin-glass-sheen",
     glassCardShadow: "--skin-glass-card-shadow",
     glassBackdrop: "--skin-glass-backdrop",
+    /** 无障碍强制实底回退时使用的保证不透明（alpha = 1）宿主面板/页面底色，防止外部皮肤将 `--bg-panel` 写成半透明导致透底。 */
+    glassSolidPanel: "--skin-glass-solid-panel",
+    glassSolidMain: "--skin-glass-solid-main",
 } as const;

@@ -192,6 +192,32 @@ describe("主题的取值", () => {
         expect(light.glass).toBe(false);
         expect(light.inputFrost).toBe(false);
         expect(light.vars["--skin-glass-blur"]).toBeUndefined();
+
+        // 空 Look.glass 对象不标玻璃；仅声明 inputFrost: true 必须标 data-nb-skin-glass（Spec 输出 20），且半透明 --bg-panel 合成保证不透明回退底色。
+        const emptyGlassEntry: ThemeEntry = {
+            id: "acme.skin.empty-glass",
+            plugin: "acme.skin",
+            declaration: plain({dark: {glass: {}}}),
+        };
+        const emptyDark = themeVars(emptyGlassEntry, "dark", () => null);
+        expect(emptyDark.glass).toBe(false);
+        expect(emptyDark.inputFrost).toBe(false);
+
+        const frostOnlyEntry: ThemeEntry = {
+            id: "acme.skin.frost-only",
+            plugin: "acme.skin",
+            declaration: plain({
+                dark: {
+                    colors: {"--bg-main": "#0a1020", "--bg-panel": "rgba(20, 30, 50, 0.35)"},
+                    glass: {inputFrost: true},
+                },
+            }),
+        };
+        const frostDark = themeVars(frostOnlyEntry, "dark", () => null);
+        expect(frostDark.glass).toBe(true);
+        expect(frostDark.inputFrost).toBe(true);
+        expect(frostDark.vars["--skin-glass-solid-panel"]).toMatch(/^#[0-9a-f]{6}$/u);
+        expect(frostDark.vars["--skin-glass-solid-main"]).toMatch(/^#[0-9a-f]{6}$/u);
     });
 
     it("stageProviderOf 返回当前主题声明的舞台提供者 id；没有时返回 null", () => {

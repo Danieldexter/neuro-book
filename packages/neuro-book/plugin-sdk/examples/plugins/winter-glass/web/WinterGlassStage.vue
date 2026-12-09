@@ -13,7 +13,7 @@ import {onBeforeUnmount, onMounted, ref, watch} from "vue";
 import type {ThemeStageContext, ThemeStageLedge, ThemeStageRect} from "@notnotype/nb-plugin-sdk/workbench";
 
 import type {SnowMode, SnowRate} from "../shared/contracts";
-import {BIN_WIDTH, cornerFactor, glassEdgeOffsetY, SnowWorld} from "./snow-physics";
+import {BIN_WIDTH, cornerFactor, glassEdgeOffsetY, isLocalXVisible, SnowWorld} from "./snow-physics";
 import type {SnowFlake, SnowLedgeState} from "./snow-physics";
 
 defineOptions({name: "WinterGlassStage"});
@@ -32,14 +32,19 @@ const reducedMotion = ref(false);
 const highContrast = ref(false);
 const activeLedgeCount = ref(0);
 const activeOccluderCount = ref(0);
+const brushedCount = ref(0);
 
 const world = new SnowWorld();
 const pointer = {x: -999, y: -999, vx: 0, vy: 0, active: false};
 
 let rafId: number | null = null;
 let lastTime = 0;
-let lastLedgeSync = 0;
-let ledgesDirty = true;
+/**
+ * 剩余需同步几何的帧数：事件触发时置为跟踪窗口，若弹窗/卡片几何仍在过渡或拖动则自动续帧；
+ * 连续稳定后归零，静止状态下每秒 0 次布局测量。
+ */
+let dirtyFrames = 12;
+let lastGeometryKey = "";
 let activeOccluders: ReadonlyArray<ThemeStageLedge> = [];
 let readingZones: ReadonlyArray<ThemeStageRect> = [];
 let domObserver: MutationObserver | null = null;
@@ -55,10 +60,12 @@ function clearCanvas(canvas: HTMLCanvasElement | null): void {
     if (ctx !== null) ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
-/** 同步当前视口内的可见承接卡片、弹窗遮挡轮廓与阅读区；DOM 变化与视口缩放时当帧刷新，消除弹窗首帧碎雪与窄屏旧雪残留。 */
-function syncSceneGeometry(seedInitial = false): void {
-    ledgesDirty = false;
+/** 同步当前视口内的可见承接卡片、弹窗遮挡轮廓与阅读区；DOM 变化、滚动与弹窗入场过渡期间跟手刷新，稳定后即停测。 */
+function syncSceneGeometry(seedInitial = false): boolean {
     const rects = props.context.readLedges();
+    const key = rects.map((r) => `${r.id}:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}:${String(r.zOrder ?? 0)}:${String(r.visibleSpans?.length ?? -1)}`).join("|");
+    const changed = key !== lastGeometryKey;
+    lastGeometryKey = key;
     activeOccluders = rects.filter((rect) => rect.kind === "dialog" || rect.kind === "popover");
     activeOccluderCount.value = activeOccluders.length;
     if (props.snowMode === "snow-ledge") {
@@ -69,6 +76,7 @@ function syncSceneGeometry(seedInitial = false): void {
         activeLedgeCount.value = 0;
     }
     readingZones = props.context.readReadingZones?.() ?? [];
+    return changed;
 }
 
 function resizeCanvases(): void {
@@ -84,8 +92,7 @@ function resizeCanvases(): void {
         ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     syncSceneGeometry(world.ledges.size === 0);
-    // 响应 Vue 容器查询或 ResizeObserver 在下一帧完成卡片→列表切换后立即再同步一次。
-    ledgesDirty = true;
+    dirtyFrames = Math.max(dirtyFrames, 12);
 }
 
 function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rL: number, rR: number): void {
@@ -303,21 +310,47 @@ function drawSnowSegment(ctx: CanvasRenderingContext2D, ledge: SnowLedgeState, s
     ctx.restore();
 }
 
-function drawLedges(ctx: CanvasRenderingContext2D, isLight: boolean, t: number, overlayOnly: boolean): void {
-    for (const ledge of world.ledges.values()) {
-        const isOverlay = ledge.kind === "dialog" || ledge.kind === "popover";
-        if (isOverlay !== overlayOnly) continue;
-        const b = ledge.bins;
-        const n = b.length;
-        let segStart = -1;
-        for (let i = 0; i <= n; i += 1) {
-            const hasSnow = i < n && (b[i] ?? 0) > 0.32;
-            if (hasSnow && segStart === -1) segStart = i;
-            else if (!hasSnow && segStart !== -1) {
-                drawSnowSegment(ctx, ledge, segStart, i - 1, isLight, t);
-                segStart = -1;
-            }
+function drawLedgeSegments(ctx: CanvasRenderingContext2D, ledge: SnowLedgeState, isLight: boolean, t: number): void {
+    if (ledge.visibleSpans.length === 0) return;
+    const b = ledge.bins;
+    const n = b.length;
+    let segStart = -1;
+    for (let i = 0; i <= n; i += 1) {
+        const localX = (i + 0.5) * BIN_WIDTH;
+        const hasSnow = i < n && (b[i] ?? 0) > 0.32 && isLocalXVisible(ledge, localX);
+        if (hasSnow && segStart === -1) segStart = i;
+        else if (!hasSnow && segStart !== -1) {
+            drawSnowSegment(ctx, ledge, segStart, i - 1, isLight, t);
+            segStart = -1;
         }
+    }
+}
+
+function drawBaseLedges(ctx: CanvasRenderingContext2D, isLight: boolean, t: number): void {
+    for (const ledge of world.ledges.values()) {
+        if (ledge.kind === "dialog" || ledge.kind === "popover") continue;
+        drawLedgeSegments(ctx, ledge, isLight, t);
+    }
+}
+
+/** 按叠放顺序自底向上绘制每个弹窗/浮层顶沿薄雪；受更高弹窗/菜单反选裁切，并把自身薄雪及投影限制在顶沿 5px 安全带内，绝不渗入弹窗内部控件区。 */
+function drawOverlayLedges(ctx: CanvasRenderingContext2D, isLight: boolean, t: number): void {
+    const overlays: SnowLedgeState[] = [];
+    for (const ledge of world.ledges.values()) {
+        if (ledge.kind === "dialog" || ledge.kind === "popover") overlays.push(ledge);
+    }
+    if (overlays.length === 0) return;
+    overlays.sort((a, b) => a.zOrder - b.zOrder);
+    for (const ledge of overlays) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, world.width, Math.max(0, ledge.y + 5));
+        ctx.clip();
+        const higher = activeOccluders.filter((occ) => occ.id !== ledge.id && (occ.zOrder ?? 0) > ledge.zOrder);
+        const clipped = clipOutsideOccluders(ctx, higher);
+        drawLedgeSegments(ctx, ledge, isLight, t);
+        if (clipped) ctx.restore();
+        ctx.restore();
     }
 }
 
@@ -355,15 +388,18 @@ function tick(now: number): void {
     lastTime = now;
     const t = now / 1000;
 
-    // DOM 变更置脏时当帧立即同步几何（确保弹窗打开首帧与窄屏切列表当帧零错位），稳态下 250ms 节流刷新。
-    if (ledgesDirty || now - lastLedgeSync >= 250) {
-        lastLedgeSync = now;
-        syncSceneGeometry(world.ledges.size === 0);
+    // 仅在事件置脏或过渡动画/拖动期间同步几何；若本帧矩形仍在变化则自动续帧，稳定后归零（静止零布局测量）。
+    if (dirtyFrames > 0) {
+        dirtyFrames -= 1;
+        const changed = syncSceneGeometry(world.ledges.size === 0);
+        if (changed) dirtyFrames = Math.max(dirtyFrames, 6);
     }
 
     world.step(dt, t, props.snowMode, props.snowRate, pointer);
     if (props.snowMode === "snow-ledge" && pointer.active) {
-        world.brushAt(pointer.x, pointer.y, pointer.vx, pointer.vy);
+        if (world.brushAt(pointer.x, pointer.y, pointer.vx, pointer.vy)) {
+            brushedCount.value = world.brushedCount;
+        }
         pointer.vx *= 0.6;
         pointer.vy *= 0.6;
     }
@@ -382,12 +418,12 @@ function tick(now: number): void {
         fgCtx.clearRect(0, 0, world.width, world.height);
         // 底层卡片积雪、前景飘雪与扫起碎雪统一按打开弹窗的圆角轮廓反选裁切，绝不压在弹窗控件上。
         const clippedFg = clipOutsideOccluders(fgCtx, activeOccluders);
-        if (props.snowMode === "snow-ledge") drawLedges(fgCtx, isLight, t, false);
+        if (props.snowMode === "snow-ledge") drawBaseLedges(fgCtx, isLight, t);
         drawFlakes(fgCtx, world.fgFlakes, isLight);
         drawLoose(fgCtx, isLight);
         if (clippedFg) fgCtx.restore();
-        // 弹窗/浮层自己的顶沿薄雪绘制在遮罩解除后，仅贴外圆角顶边。
-        if (props.snowMode === "snow-ledge") drawLedges(fgCtx, isLight, t, true);
+        // 弹窗/浮层自己的顶沿薄雪按叠放顺序逐层绘制，并受更高弹窗/菜单反选裁切。
+        if (props.snowMode === "snow-ledge") drawOverlayLedges(fgCtx, isLight, t);
     }
 
     rafId = requestAnimationFrame(tick);
@@ -407,11 +443,13 @@ function syncLoop(): void {
 }
 
 function markGeometryDirty(): void {
-    ledgesDirty = true;
+    dirtyFrames = Math.max(dirtyFrames, 12);
 }
 
 function onPointerMove(event: PointerEvent): void {
     if (props.snowMode !== "snow-ledge" || !shouldAnimate()) return;
+    // 拖动浮动窗或分栏手柄期间保持遮罩与积雪跟手同步。
+    if (event.buttons !== 0) dirtyFrames = Math.max(dirtyFrames, 4);
     if (pointer.active) {
         pointer.vx = event.clientX - pointer.x;
         pointer.vy = event.clientY - pointer.y;
@@ -481,12 +519,15 @@ onMounted(() => {
     }
     if (typeof MutationObserver === "function" && document.body !== null) {
         domObserver = new MutationObserver(() => {
-            ledgesDirty = true;
+            dirtyFrames = Math.max(dirtyFrames, 12);
         });
         domObserver.observe(document.body, {childList: true, subtree: true});
     }
     resizeCanvases();
     window.addEventListener("resize", resizeCanvases, {passive: true});
+    window.addEventListener("scroll", markGeometryDirty, {passive: true, capture: true});
+    window.addEventListener("transitionend", markGeometryDirty, {passive: true, capture: true});
+    window.addEventListener("animationend", markGeometryDirty, {passive: true, capture: true});
     window.addEventListener("pointerdown", markGeometryDirty, {passive: true});
     window.addEventListener("keydown", markGeometryDirty, {passive: true});
     window.addEventListener("pointermove", onPointerMove, {passive: true});
@@ -502,6 +543,9 @@ onBeforeUnmount(() => {
     domObserver?.disconnect();
     domObserver = null;
     window.removeEventListener("resize", resizeCanvases);
+    window.removeEventListener("scroll", markGeometryDirty, {capture: true});
+    window.removeEventListener("transitionend", markGeometryDirty, {capture: true});
+    window.removeEventListener("animationend", markGeometryDirty, {capture: true});
     window.removeEventListener("pointerdown", markGeometryDirty);
     window.removeEventListener("keydown", markGeometryDirty);
     window.removeEventListener("pointermove", onPointerMove);
@@ -594,6 +638,7 @@ onBeforeUnmount(() => {
             :data-snow-mode="snowMode"
             :data-active-ledges="activeLedgeCount"
             :data-active-occluders="activeOccluderCount"
+            :data-brushed-count="brushedCount"
         />
     </Teleport>
 </template>
@@ -602,7 +647,7 @@ onBeforeUnmount(() => {
 .winter-stage__bg {
     position: fixed;
     inset: 0;
-    z-index: -1;
+    z-index: 0;
     overflow: hidden;
     pointer-events: none;
     user-select: none;

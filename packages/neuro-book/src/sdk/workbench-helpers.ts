@@ -139,11 +139,14 @@ export function sceneProvider<const Id extends string, const Name extends string
     };
 }
 
-export interface StageProviderHelper<Id extends string, Load extends ComponentLoad> extends ContributionHelper<typeof WORKBENCH_THEME_STAGES_POINT, Id, StageProviderDeclaration> {
-    readonly where: "browser";
-    /** `props` 在渲染时求值、作为舞台组件的属性，读响应式的值时舞台随之更新。组件另收宿主给的只读 `context`。 */
-    implement(props?: () => PropsOf<Load>): BoundImplementation<typeof WORKBENCH_THEME_STAGES_POINT, Id>;
-}
+export type StageProviderHelper<Id extends string, Load extends ComponentLoad> =
+    Omit<ContributionHelper<typeof WORKBENCH_THEME_STAGES_POINT, Id, StageProviderDeclaration>, "implement"> & {
+        readonly where: "browser";
+        /** `props` 在渲染时求值、作为舞台组件的属性，读响应式的值时舞台随之更新。组件另收宿主给的只读 `context`。 */
+        readonly implement: Record<never, never> extends PropsOf<Load>
+            ? (props?: () => PropsOf<Load>) => BoundImplementation<typeof WORKBENCH_THEME_STAGES_POINT, Id>
+            : (props: () => PropsOf<Load>) => BoundImplementation<typeof WORKBENCH_THEME_STAGES_POINT, Id>;
+    };
 
 /**
  * 皮肤动态舞台提供者（docs/specs/theme/skins.md 输出 21）：主题在声明里写 `stageProvider: "<这里的贡献 id>"`，
@@ -160,10 +163,10 @@ export function stageProvider<const Id extends string, const Name extends string
         contribution: {capability: WORKBENCH_THEME_STAGES_POINT, id, declaration: options.title === undefined ? {} : {title: options.title}},
         where: "browser",
         activationEvents: [],
-        implement: (props) => bound<typeof WORKBENCH_THEME_STAGES_POINT, `${Id}.${Name}`>(
+        implement: ((props?: () => PropsOf<Load>) => bound<typeof WORKBENCH_THEME_STAGES_POINT, `${Id}.${Name}`>(
             WORKBENCH_THEME_STAGES_POINT,
             id,
             boundComponent("PluginThemeStage", options.load, props as (() => Readonly<Record<string, unknown>>) | undefined) satisfies ThemeStageImplementation,
-        ),
+        )) as StageProviderHelper<`${Id}.${Name}`, Load>["implement"],
     };
 }
