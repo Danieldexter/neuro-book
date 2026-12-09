@@ -98,6 +98,17 @@ test("外置 winter-glass 皮肤：单层冰透毛玻璃、前景飘雪积雪穿
     expect(fgStyle.position).toBe("fixed");
     expect(fgStyle.zIndex).toBe(9250);
 
+    const rightRail = page.locator("[data-rail=\"auxiliarybar\"]");
+    await expect(rightRail).toHaveAttribute("data-rail-state", "collapsed");
+    await expect(fgCanvas).not.toHaveAttribute("data-active-ledges", "0");
+    const collapsedLedges = Number(await fgCanvas.getAttribute("data-active-ledges"));
+    await rightRail.locator("[data-messages-open=\"sessions\"]").click();
+    await expect(rightRail).toHaveAttribute("data-rail-state", "expanded");
+    await expect(fgCanvas).toHaveAttribute("data-active-ledges", String(collapsedLedges + 1), {timeout: 3000});
+    await rightRail.locator("[data-rail-toggle]").click();
+    await expect(rightRail).toHaveAttribute("data-rail-state", "collapsed");
+    await expect(fgCanvas).toHaveAttribute("data-active-ledges", String(collapsedLedges));
+
     const cardBlur = await page.locator(".workbench-surface__card[data-panel-role]").first().evaluate((el) => getComputedStyle(el).backdropFilter);
     expect(cardBlur).toContain("blur(");
     const pageBg = await page.locator(".nb-workbench-page").evaluate((el) => getComputedStyle(el).backgroundImage);

@@ -228,6 +228,8 @@ function joinedBarOf(id: string, edges: CardEdges | undefined): CardBar | undefi
 
 /** 叶是什么角色：入口条叶（只在呈现里）算工具面板，它和区域的分节拼成一张卡片、有卡片的底色与悬停范围。 */
 const roleOf = (id: string): "tool" | "editor" | null => (regionOfStripLeaf(id) !== null ? "tool" : props.doc.panels[id]?.role ?? null);
+// 右轨展开与收起共用外框，登记保持稳定，由舞台按可见宽度筛选。
+const isSnowLedge = (id: string): boolean => id !== props.slotPanel && (roleOf(id) !== null || regionOfRailLeaf(id) === "auxiliarybar");
 /** 卡片组（输出 19）：工具面板按区域，一个区域里相邻的几块拼成一张卡片；实时布局的空位自成一块，四周照旧留缝。 */
 const groupOf = (id: string): string | null => (id === props.slotPanel ? null : regionOfStripLeaf(id) ?? regionOf(props.doc, id));
 
@@ -657,7 +659,7 @@ defineExpose({
                         v-else
                         class="workbench-surface__card"
                         :data-shell-card="node.id"
-                        :data-nb-snow-ledge="node.id !== slotPanel && roleOf(node.id) !== null ? 'shell-card' : undefined"
+                        :data-nb-snow-ledge="isSnowLedge(node.id) ? 'shell-card' : undefined"
                         :data-shell-join="joinOf(node.id)"
                         :data-shell-join-seam="barSeamOf(node.id)"
                         :data-shell-cap="capOf(node.id)"
