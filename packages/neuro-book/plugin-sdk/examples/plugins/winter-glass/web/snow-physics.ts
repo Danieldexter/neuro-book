@@ -77,10 +77,10 @@ export function glassEdgeOffsetY(localX: number, width: number, radiusLeft: numb
     return 0;
 }
 
-/** 圆角边缘 smoothstep 收薄系数（0..1）：独立按左右圆角半径收薄；拼接直边（radius = 0）保持饱满不断裂。 */
+/** 圆角边缘 smoothstep 收薄系数（0..1）：末端 6–10px 顺左右独立圆角自然收薄到零；拼接直边（radius = 0）保持饱满。 */
 export function cornerFactor(index: number, count: number, radiusLeft: number, radiusRight = radiusLeft): number {
-    const leftRatio = radiusLeft <= 0 ? 1 : Math.min(1, (index + 0.5) / Math.max(2.5, (radiusLeft * 1.45) / BIN_WIDTH));
-    const rightRatio = radiusRight <= 0 ? 1 : Math.min(1, (count - 0.5 - index) / Math.max(2.5, (radiusRight * 1.45) / BIN_WIDTH));
+    const leftRatio = radiusLeft <= 0 ? 1 : Math.min(1, (index + 0.5) / Math.max(2.6, (radiusLeft * 1.65) / BIN_WIDTH));
+    const rightRatio = radiusRight <= 0 ? 1 : Math.min(1, (count - 0.5 - index) / Math.max(2.6, (radiusRight * 1.65) / BIN_WIDTH));
     const t = Math.max(0, Math.min(leftRatio, rightRatio));
     return t * t * (3 - 2 * t);
 }
@@ -143,7 +143,7 @@ export class SnowWorld {
             } else if (seedInitial) {
                 const phaseA = this.#rand() * Math.PI * 2;
                 const phaseB = this.#rand() * Math.PI * 2;
-                const thinScale = rect.kind === "notice-card" ? 0.55 : 1;
+                const thinScale = rect.kind === "notice-card" ? 0.55 : rect.kind === "dialog" || rect.kind === "popover" ? 0.65 : 1;
                 for (let i = 0; i < count; i += 1) {
                     const u = i / Math.max(1, count - 1);
                     const cf = cornerFactor(i, count, rL, rR);

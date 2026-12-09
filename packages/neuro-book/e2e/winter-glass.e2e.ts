@@ -107,6 +107,18 @@ test("外置 winter-glass 皮肤：单层冰透毛玻璃、前景飘雪积雪穿
     expect(bokehBox!.width).toBeGreaterThanOrEqual(1400);
     expect(bokehBox!.height).toBeGreaterThanOrEqual(800);
 
+    // 1b. 无模型时发送区外层容器保持透明，禁用的发送按钮无红色外发光，把主次让给「添加服务商」
+    const sendWrap = page.locator(".acv-composer__send").first();
+    if (await sendWrap.count() > 0) {
+        const sendWrapBg = await sendWrap.evaluate((el) => getComputedStyle(el).backgroundColor);
+        expect(sendWrapBg).toBe("rgba(0, 0, 0, 0)");
+    }
+    const disabledSend = page.locator(".acv-composer__primary:disabled").first();
+    if (await disabledSend.count() > 0) {
+        const disabledShadow = await disabledSend.evaluate((el) => getComputedStyle(el).boxShadow);
+        expect(disabledShadow).toBe("none");
+    }
+
     // 2. 点击打开章节、滑过卡片顶沿扫雪并验证点击与正文编辑完全零遮挡
     const folder = page.locator("[data-explorer-row=\"project://notes\"]");
     await expect(folder).toBeVisible();
@@ -128,9 +140,34 @@ test("外置 winter-glass 皮肤：单层冰透毛玻璃、前景飘雪积雪穿
         await page.screenshot({path: join(shotDir, "workbench-dark.png")});
     }
 
-    // 2b. 打开设置窗口：验证冬夜极光玻璃分区与三档飘雪/积雪设置项可见且可交互
+    // 2b. 刚扫完资源管理器顶沿立即打开设置窗口：验证首帧与后续帧弹窗内容区像素零雪粒、零碎雪
+    await page.mouse.move(sidebarBox!.x + 12, sidebarBox!.y + 2);
+    await page.mouse.move(sidebarBox!.x + 180, sidebarBox!.y + 2, {steps: 6});
     await page.locator("[data-activity-item=\"nbook.settings\"]").click();
     await expect(page.locator("[data-settings-window]")).toBeVisible();
+    await expect.poll(async () => Number(await fgCanvas.getAttribute("data-active-occluders") ?? "0")).toBeGreaterThanOrEqual(1);
+    await nextFrames(page);
+    const dialogSnowAlpha = await page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>("[data-winter-glass-stage=\"active\"]");
+        const dialog = document.querySelector<HTMLElement>(".nb-ui-dialog-surface");
+        if (canvas === null || dialog === null) return -1;
+        const ctx = canvas.getContext("2d");
+        if (ctx === null) return -1;
+        const rect = dialog.getBoundingClientRect();
+        const dpr = canvas.width / Math.max(1, window.innerWidth);
+        const sx = Math.max(0, Math.round((rect.left + 8) * dpr));
+        const sy = Math.max(0, Math.round((rect.top + 8) * dpr));
+        const sw = Math.max(1, Math.round((rect.width - 16) * dpr));
+        const sh = Math.max(1, Math.round((rect.height - 16) * dpr));
+        const data = ctx.getImageData(sx, sy, sw, sh).data;
+        let maxAlpha = 0;
+        for (let i = 3; i < data.length; i += 4) {
+            if ((data[i] ?? 0) > maxAlpha) maxAlpha = data[i] ?? 0;
+        }
+        return maxAlpha;
+    });
+    expect(dialogSnowAlpha).toBe(0);
+
     const winterNav = page.locator("[data-settings-nav=\"example.winter-glass.winter\"]");
     await expect(winterNav).toBeVisible();
     await winterNav.click();
@@ -161,13 +198,25 @@ test("外置 winter-glass 皮肤：单层冰透毛玻璃、前景飘雪积雪穿
         await page.screenshot({path: join(shotDir, "bookshelf-light.png")});
     }
 
+    // 4b. 从桌面缩到 390px 列表：当帧清掉旧书卡积雪（零悬空雪线），零横向溢出
     await page.setViewportSize({width: 390, height: 844});
+    await expect(page.locator("[data-book-card]")).toHaveCount(0);
+    await expect(fgCanvas).toHaveAttribute("data-active-ledges", "0");
     await nextFrames(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
     if (shotDir !== undefined && shotDir !== "") {
         await page.screenshot({path: join(shotDir, "bookshelf-390.png")});
     }
+
+    // 4c. 390px 直接打开书架页：同样零承接面悬空积雪、零横向溢出
+    await page.goto(new URL("/", server.url).href);
+    await expect(page.locator("[data-bookshelf-page]")).toBeVisible();
+    await expect(page.locator("[data-book-card]")).toHaveCount(0);
+    await expect(fgCanvas).toHaveAttribute("data-active-ledges", "0");
+    await nextFrames(page);
+    const directOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(directOverflow).toBeLessThanOrEqual(1);
 
     // 5. 切回默认 NeuroBook 主题：玻璃标记、舞台画布与行内变量全部清理
     await page.setViewportSize({width: 1440, height: 900});

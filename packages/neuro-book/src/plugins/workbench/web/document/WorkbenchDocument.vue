@@ -157,12 +157,17 @@ onBeforeUnmount(() => {
     box-shadow: inset 0 1px 3px color-mix(in srgb, var(--shadow-color) 42%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--text-main) 6%, transparent);
 }
 
-/* 文件树选中项：冰透微光胶囊底 + 左侧 2px 暖金/酒红发光竖条 + 高对比冰白文字。 */
+/* 文件树选中项：清晰冰蓝胶囊底（显著拉开相邻行对比）+ 左侧 2px 低饱和香槟金/冰蓝竖条 + 高对比冰白文字。 */
 :root[data-nb-skin-glass] .explorer-row[aria-selected="true"] {
     position: relative;
-    background: color-mix(in srgb, var(--text-main) 9%, transparent);
+    background: rgba(140, 190, 215, 0.14);
     color: var(--text-main);
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-main) 12%, transparent);
+    box-shadow: inset 0 1px 0 rgba(210, 236, 252, 0.14), inset 0 0 0 1px rgba(140, 190, 215, 0.12);
+}
+
+:root[data-nb-skin-glass][data-nb-appearance="light"] .explorer-row[aria-selected="true"] {
+    background: rgba(38, 102, 152, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(38, 102, 152, 0.14);
 }
 
 :root[data-nb-skin-glass] .explorer-row[aria-selected="true"]::before {
@@ -173,16 +178,16 @@ onBeforeUnmount(() => {
     bottom: 4px;
     width: 2px;
     border-radius: 999px;
-    background: linear-gradient(180deg, var(--status-warning, #f0cf72) 0%, var(--accent-main) 100%);
-    box-shadow: 0 0 8px color-mix(in srgb, var(--status-warning, #f0cf72) 60%, transparent);
+    background: linear-gradient(180deg, rgba(240, 207, 114, 0.85) 0%, rgba(140, 196, 232, 0.88) 100%);
+    box-shadow: 0 0 6px rgba(140, 196, 232, 0.42);
     pointer-events: none;
 }
 
 /* 右侧模型提示卡：淡淡暖金描边 + 深色稳重磨砂底。 */
 :root[data-nb-skin-glass] .acv-notice-card {
     background-color: color-mix(in srgb, var(--bg-panel) 78%, transparent);
-    border-color: color-mix(in srgb, var(--status-warning) 34%, transparent);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 10px 26px -10px color-mix(in srgb, var(--shadow-color) 64%, transparent);
+    border-color: color-mix(in srgb, var(--status-warning) 30%, transparent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 10px 26px -10px color-mix(in srgb, var(--shadow-color) 64%, transparent);
 }
 
 /* 右侧「试试这些」建议条：半透明玻璃卡片底 + 悬停微亮边框。 */
@@ -200,43 +205,60 @@ onBeforeUnmount(() => {
     border-color: color-mix(in srgb, var(--text-main) 22%, transparent);
 }
 
-/* 克制圣诞酒红玻璃主操作按钮（如添加服务商、发送、主要确认操作）：替代平庸纯红实心块。 */
-:root[data-nb-skin-glass] button[class*="bg-[var(--accent-main)]"],
-:root[data-nb-skin-glass] .acv-composer__send:not(:disabled) {
-    background: color-mix(in srgb, var(--accent-main) 78%, transparent);
-    border: 1px solid color-mix(in srgb, var(--text-inverse) 26%, var(--accent-main));
-    box-shadow: inset 0 1px 0 rgb(255 224 228 / 0.26), 0 4px 14px -3px color-mix(in srgb, var(--accent-main) 44%, transparent);
+/* 克制圣诞酒红玻璃主操作按钮：仅作用于真正可点击的主按钮（如添加服务商、新建作品、可发送的发送箭头），不误涂容器或分段控件。 */
+:root[data-nb-skin-glass] button[class*="bg-[var(--accent-main)]"]:not([role="radio"]):not([role="tab"]):not(:disabled),
+:root[data-nb-skin-glass] .acv-composer__primary:not(:disabled):not(.is-stop) {
+    background: color-mix(in srgb, var(--accent-main) 80%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-inverse) 24%, var(--accent-main));
+    box-shadow: inset 0 1px 0 rgb(255 224 228 / 0.22), 0 4px 12px -3px color-mix(in srgb, var(--accent-main) 40%, transparent);
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
 }
 
-:root[data-nb-skin-glass] button[class*="bg-[var(--accent-main)]"]:hover:not(:disabled),
-:root[data-nb-skin-glass] .acv-composer__send:hover:not(:disabled) {
+:root[data-nb-skin-glass] button[class*="bg-[var(--accent-main)]"]:not([role="radio"]):not([role="tab"]):hover:not(:disabled),
+:root[data-nb-skin-glass] .acv-composer__primary:not(.is-stop):hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent-main) 88%, var(--text-inverse) 10%);
-    box-shadow: inset 0 1px 0 rgb(255 234 238 / 0.36), 0 6px 18px -3px color-mix(in srgb, var(--accent-main) 54%, transparent);
+    box-shadow: inset 0 1px 0 rgb(255 234 238 / 0.34), 0 6px 16px -3px color-mix(in srgb, var(--accent-main) 50%, transparent);
 }
 
-/* 冰晶裂纹输入框（`Look.glass.inputFrost`）：覆盖通用控件与对话输入框，只在左右两角画极细冰裂丝，中间输入区留白不遮挡，聚焦带冰蓝霜光。 */
-:root[data-nb-skin-input-frost] :is(.nb-ui-control, .acv-composer__frame) {
+/* 无模型或不可发送时的禁用发送箭头：退回与输入框相近的沉静蓝灰底并去掉红色外发光，把视觉主次让给「添加服务商」。 */
+:root[data-nb-skin-glass] .acv-composer__primary:disabled {
+    background: color-mix(in srgb, var(--bg-input) 88%, var(--text-main) 6%);
+    border: 1px solid color-mix(in srgb, var(--text-main) 14%, transparent);
+    color: var(--text-muted);
+    box-shadow: none;
+    opacity: 0.72;
+}
+
+/* 分段控件的选中态保留酒红填充，去掉外发光，避免与真正的主操作按钮争抢视觉层级。 */
+:root[data-nb-skin-glass] [role="radiogroup"] [class*="bg-[var(--accent-main)]"] {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14) !important;
+}
+
+/* 390px 窄屏书架的页首猫徽章收深一档红底，让视觉焦点优先落在写作统计与操作上。 */
+:root[data-nb-skin-glass] .bookshelf-page--narrow .shelf-desk__mood {
+    filter: brightness(0.84) saturate(0.78);
+}
+
+/* 冰晶裂纹输入框（`Look.glass.inputFrost`）：仅落在文本输入框与对话输入区，限右下外角 14×12px 极淡裂丝，避开左侧放大镜与下拉箭头。 */
+:root[data-nb-skin-input-frost] :is(.acv-composer__frame, .nb-ui-control:not([role="combobox"]):not([aria-haspopup]):not(button)) {
     background-image:
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M0,0 L16,7 L28,4 M16,7 L11,16 L19,21 M11,16 L3,24 M28,4 L36,9' fill='none' stroke='%23d8f1ff' stroke-opacity='0.34' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E"),
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M48,36 L32,29 L20,32 M32,29 L37,20 L29,15 M37,20 L45,12' fill='none' stroke='%23d8f1ff' stroke-opacity='0.30' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E");
-    background-position: left top, right bottom;
-    background-repeat: no-repeat, no-repeat;
-    border-color: color-mix(in srgb, var(--text-main) 20%, transparent);
-    box-shadow: var(--inset-shadow), inset 0 1px 0 rgb(255 255 255 / 0.16);
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='14' viewBox='0 0 16 14'%3E%3Cpath d='M16,14 L10,11 L5,12 M10,11 L12,7 L9,5 M12,7 L15,4' fill='none' stroke='%23d2e8f5' stroke-opacity='0.16' stroke-width='0.85' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-position: right 2px bottom 1px;
+    background-repeat: no-repeat;
+    border-color: color-mix(in srgb, var(--text-main) 18%, transparent);
+    box-shadow: var(--inset-shadow), inset 0 1px 0 rgb(255 255 255 / 0.12);
 }
 
-:root[data-nb-skin-input-frost][data-nb-appearance="light"] :is(.nb-ui-control, .acv-composer__frame) {
+:root[data-nb-skin-input-frost][data-nb-appearance="light"] :is(.acv-composer__frame, .nb-ui-control:not([role="combobox"]):not([aria-haspopup]):not(button)) {
     background-image:
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M0,0 L16,7 L28,4 M16,7 L11,16 L19,21 M11,16 L3,24 M28,4 L36,9' fill='none' stroke='%233b7cb8' stroke-opacity='0.26' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E"),
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='36' viewBox='0 0 48 36'%3E%3Cpath d='M48,36 L32,29 L20,32 M32,29 L37,20 L29,15 M37,20 L45,12' fill='none' stroke='%233b7cb8' stroke-opacity='0.22' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E");
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='14' viewBox='0 0 16 14'%3E%3Cpath d='M16,14 L10,11 L5,12 M10,11 L12,7 L9,5 M12,7 L15,4' fill='none' stroke='%233b7cb8' stroke-opacity='0.18' stroke-width='0.85' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 
-:root[data-nb-skin-input-frost] :is(.nb-ui-control, .acv-composer__frame):focus,
-:root[data-nb-skin-input-frost] :is(.nb-ui-control, .acv-composer__frame):focus-within {
-    border-color: rgba(147, 210, 255, 0.56);
-    box-shadow: var(--inset-shadow), inset 0 1px 0 rgb(235 248 255 / 0.30), 0 0 0 3px rgba(125, 200, 255, 0.18);
+:root[data-nb-skin-input-frost] :is(.acv-composer__frame, .nb-ui-control:not([role="combobox"]):not([aria-haspopup]):not(button)):focus,
+:root[data-nb-skin-input-frost] :is(.acv-composer__frame, .nb-ui-control:not([role="combobox"]):not([aria-haspopup]):not(button)):focus-within {
+    border-color: rgba(147, 210, 255, 0.50);
+    box-shadow: var(--inset-shadow), inset 0 1px 0 rgb(235 248 255 / 0.24), 0 0 0 3px rgba(125, 200, 255, 0.16);
 }
 
 /* 无障碍强制实底回退（优先于主题声明）：减少透明、高对比度与强制颜色下关闭所有毛玻璃模糊与装饰边。 */

@@ -10,7 +10,7 @@
 
 import {onBeforeUnmount, onMounted, ref, watch} from "vue";
 
-import type {ThemeStageContext, ThemeStageRect} from "@notnotype/nb-plugin-sdk/workbench";
+import type {ThemeStageContext, ThemeStageLedge, ThemeStageRect} from "@notnotype/nb-plugin-sdk/workbench";
 
 import type {SnowMode, SnowRate} from "../shared/contracts";
 import {BIN_WIDTH, cornerFactor, glassEdgeOffsetY, SnowWorld} from "./snow-physics";
@@ -30,6 +30,8 @@ const bgCanvas = ref<HTMLCanvasElement | null>(null);
 const fgCanvas = ref<HTMLCanvasElement | null>(null);
 const reducedMotion = ref(false);
 const highContrast = ref(false);
+const activeLedgeCount = ref(0);
+const activeOccluderCount = ref(0);
 
 const world = new SnowWorld();
 const pointer = {x: -999, y: -999, vx: 0, vy: 0, active: false};
@@ -37,7 +39,10 @@ const pointer = {x: -999, y: -999, vx: 0, vy: 0, active: false};
 let rafId: number | null = null;
 let lastTime = 0;
 let lastLedgeSync = 0;
+let ledgesDirty = true;
+let activeOccluders: ReadonlyArray<ThemeStageLedge> = [];
 let readingZones: ReadonlyArray<ThemeStageRect> = [];
+let domObserver: MutationObserver | null = null;
 let mounted = false;
 
 function shouldAnimate(): boolean {
@@ -48,6 +53,22 @@ function clearCanvas(canvas: HTMLCanvasElement | null): void {
     if (canvas === null) return;
     const ctx = canvas.getContext("2d");
     if (ctx !== null) ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+/** 同步当前视口内的可见承接卡片、弹窗遮挡轮廓与阅读区；DOM 变化与视口缩放时当帧刷新，消除弹窗首帧碎雪与窄屏旧雪残留。 */
+function syncSceneGeometry(seedInitial = false): void {
+    ledgesDirty = false;
+    const rects = props.context.readLedges();
+    activeOccluders = rects.filter((rect) => rect.kind === "dialog" || rect.kind === "popover");
+    activeOccluderCount.value = activeOccluders.length;
+    if (props.snowMode === "snow-ledge") {
+        world.syncLedges(rects, seedInitial);
+        activeLedgeCount.value = world.ledges.size;
+    } else {
+        if (world.ledges.size > 0) world.ledges.clear();
+        activeLedgeCount.value = 0;
+    }
+    readingZones = props.context.readReadingZones?.() ?? [];
 }
 
 function resizeCanvases(): void {
@@ -62,10 +83,39 @@ function resizeCanvases(): void {
         const ctx = canvas.getContext("2d");
         ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
-    if (props.snowMode === "snow-ledge") {
-        world.syncLedges(props.context.readLedges(), world.ledges.size === 0);
+    syncSceneGeometry(world.ledges.size === 0);
+    // 响应 Vue 容器查询或 ResizeObserver 在下一帧完成卡片→列表切换后立即再同步一次。
+    ledgesDirty = true;
+}
+
+function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rL: number, rR: number): void {
+    const tl = Math.max(0, Math.min(rL, w * 0.45, h * 0.45));
+    const tr = Math.max(0, Math.min(rR, w * 0.45, h * 0.45));
+    const br = tr;
+    const bl = tl;
+    ctx.moveTo(x + tl, y);
+    ctx.lineTo(x + w - tr, y);
+    ctx.arcTo(x + w, y, x + w, y + tr, tr);
+    ctx.lineTo(x + w, y + h - br);
+    ctx.arcTo(x + w, y + h, x + w - br, y + h, br);
+    ctx.lineTo(x + bl, y + h);
+    ctx.arcTo(x, y + h, x, y + h - bl, bl);
+    ctx.lineTo(x, y + tl);
+    ctx.arcTo(x, y, x + tl, y, tl);
+    ctx.closePath();
+}
+
+/** 按打开的弹窗/浮层实际圆角轮廓建立反选遮罩：弹窗外照常飘雪与扬粉，弹窗内部控件区彻底洁净。 */
+function clipOutsideOccluders(ctx: CanvasRenderingContext2D, occluders: ReadonlyArray<ThemeStageLedge>): boolean {
+    if (occluders.length === 0) return false;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, world.width, world.height);
+    for (const occ of occluders) {
+        traceRoundedRect(ctx, occ.left - 1, occ.top, occ.width + 2, occ.height + 1, occ.radius, occ.radiusRight ?? occ.radius);
     }
-    readingZones = props.context.readReadingZones?.() ?? [];
+    ctx.clip("evenodd");
+    return true;
 }
 
 function insideReadingZone(x: number, y: number): boolean {
@@ -76,21 +126,48 @@ function insideReadingZone(x: number, y: number): boolean {
 }
 
 function drawFlakes(ctx: CanvasRenderingContext2D, flakes: ReadonlyArray<SnowFlake>, isLight: boolean): void {
-    const baseRgb = isLight ? "92, 134, 178" : "242, 249, 255";
-    for (const f of flakes) {
-        const baseAlpha = isLight ? f.alpha * 0.82 : f.alpha;
-        // 正文阅读区上方雪花不透明度压低 50%，避免干扰长文码字视线。
-        const alpha = insideReadingZone(f.x, f.y) ? baseAlpha * 0.48 : baseAlpha;
+    for (let idx = 0; idx < flakes.length; idx += 1) {
+        const f = flakes[idx]!;
+        const inReading = insideReadingZone(f.x, f.y);
+        if (isLight) {
+            // 亮色大面积浅白底里减少约 1/3 大号虚焦点，主体改为 1–2px 半透白雪配极淡蓝灰底缘，消除“灰尘感”。
+            if (f.soft && idx % 3 === 0) continue;
+            const lightFactor = inReading ? (f.soft ? 0.25 : 0.42) : 1;
+            const alpha = f.alpha * lightFactor;
+            if (f.soft) {
+                const r = Math.min(2.1, f.r * 0.62);
+                const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r * 1.9);
+                grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.92, alpha * 1.18)})`);
+                grad.addColorStop(0.55, `rgba(232, 244, 255, ${alpha * 0.56})`);
+                grad.addColorStop(1, "rgba(154, 186, 218, 0)");
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(f.x, f.y, r * 1.9, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                const r = Math.min(1.85, f.r);
+                ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.92, alpha * 1.15)})`;
+                ctx.strokeStyle = `rgba(118, 154, 188, ${Math.min(0.24, alpha * 0.34)})`;
+                ctx.lineWidth = 0.55;
+                ctx.beginPath();
+                ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            }
+            continue;
+        }
+        // 暗色正文阅读区内大幅压低大颗虚焦雪不透明度（至 0.20），保留栏缝与侧栏的冬夜景深。
+        const alpha = inReading ? f.alpha * (f.soft ? 0.20 : 0.34) : f.alpha;
         if (f.soft) {
-            const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.2);
-            grad.addColorStop(0, `rgba(${baseRgb}, ${alpha})`);
-            grad.addColorStop(1, `rgba(${baseRgb}, 0)`);
+            const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.1);
+            grad.addColorStop(0, `rgba(242, 249, 255, ${alpha})`);
+            grad.addColorStop(1, "rgba(242, 249, 255, 0)");
             ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.arc(f.x, f.y, f.r * 2.2, 0, Math.PI * 2);
+            ctx.arc(f.x, f.y, f.r * 2.1, 0, Math.PI * 2);
             ctx.fill();
         } else {
-            ctx.fillStyle = `rgba(${baseRgb}, ${alpha})`;
+            ctx.fillStyle = `rgba(242, 249, 255, ${alpha})`;
             ctx.beginPath();
             ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
             ctx.fill();
@@ -100,11 +177,9 @@ function drawFlakes(ctx: CanvasRenderingContext2D, flakes: ReadonlyArray<SnowFla
 
 /**
  * 绘制一段紧贴玻璃圆弧的半透霜雪：
- * 1. 基线沿 `glassEdgeOffsetY` 精确贴合卡片的左上/右上真实圆弧（直边拼接处平滑贯通，圆角处顺弧自然收薄、绝不悬空探出）；
- * 2. 去掉生硬的整圈白描边，改用三层光学层次融入通透毛玻璃：
- *    ① 贴着玻璃顶缘的 2.5px 极淡冰霜凝结底雾；
- *    ② 半透霜白→冰蓝融雪渐变主体 + 柔和冷蓝 AO 贴合投影（底部渐隐融进玻璃顶部高光，不再像实心白贴纸）；
- *    ③ 仅在顶脊画一条极淡的冷白月光高光丝与稀疏雪晶微闪。
+ * 1. 基线沿 `glassEdgeOffsetY` 精确贴合卡片的左上/右上真实圆弧，首尾平滑收尖融入圆角（无台阶硬切）；
+ * 2. 薄雪采用轻贴合 AO 投影（偏移 1px / 模糊 2px），随雪厚渐进加深，避免与玻璃高光、香槟金框叠成平行亮线；
+ * 3. 弹窗顶沿薄雪严控向下融边（≤ 0.45px），绝不渗入弹窗内框与顶部控件。
  */
 function drawSnowSegment(ctx: CanvasRenderingContext2D, ledge: SnowLedgeState, s: number, e: number, isLight: boolean, t: number): void {
     const b = ledge.bins;
@@ -112,30 +187,32 @@ function drawSnowSegment(ctx: CanvasRenderingContext2D, ledge: SnowLedgeState, s
     const n = b.length;
     const rL = ledge.radiusLeft;
     const rR = ledge.radiusRight;
-    // 在陡峭的圆角侧壁外端略微内缩，防止积雪越过玻璃圆角轮廓悬空。
-    const minLocalX = rL * 0.24;
-    const maxLocalX = Math.max(minLocalX + BIN_WIDTH, ledge.w - rR * 0.24);
+    const isOverlay = ledge.kind === "dialog" || ledge.kind === "popover";
+    const minLocalX = rL * 0.32;
+    const maxLocalX = Math.max(minLocalX + BIN_WIDTH, ledge.w - rR * 0.32);
 
     const points: Array<{x: number; edgeY: number; topY: number; h: number; cf: number}> = [];
-    let peak = 1.6;
+    let peak = 0;
     for (let i = s; i <= e; i += 1) {
         const localX = Math.min(maxLocalX, Math.max(minLocalX, (i + 0.5) * BIN_WIDTH));
         const cf = cornerFactor(i, n, rL, rR);
         const h = (b[i] ?? 0) * cf;
         if (h > peak) peak = h;
-        const edgeY = ledge.y + glassEdgeOffsetY(localX, ledge.w, rL, rR) + 1.2;
+        const baseInset = isOverlay ? 0.4 : 0.9;
+        const edgeY = ledge.y + glassEdgeOffsetY(localX, ledge.w, rL, rR) + baseInset;
         points.push({x: ledge.x + localX, edgeY, topY: edgeY - h, h, cf});
     }
-    if (points.length < 2) return;
+    if (points.length < 2 || peak < 0.32) return;
 
     const first = points[0]!;
     const last = points[points.length - 1]!;
     const minTopY = Math.min(...points.map((p) => p.topY));
     const maxEdgeY = Math.max(...points.map((p) => p.edgeY));
+    const depthT = Math.min(1, Math.max(0, (peak - 1.2) / 4.0));
 
     ctx.save();
 
-    // ① 玻璃顶缘薄霜凝结层（先结霜、再落雪，桥接毛玻璃高光与雪体）
+    // ① 极轻玻璃顶缘薄霜（收敛不透明度，避免与玻璃顶部内高光叠成双亮线）
     ctx.beginPath();
     ctx.moveTo(first.x, first.edgeY);
     for (let i = 1; i < points.length; i += 1) {
@@ -145,88 +222,91 @@ function drawSnowSegment(ctx: CanvasRenderingContext2D, ledge: SnowLedgeState, s
     }
     ctx.lineTo(last.x, last.edgeY);
     const frostGrad = ctx.createLinearGradient(first.x, 0, last.x, 0);
-    const frostColor = isLight ? "rgba(255, 255, 255, 0.42)" : "rgba(196, 230, 255, 0.22)";
-    frostGrad.addColorStop(0, rL > 0 ? "rgba(196, 230, 255, 0)" : frostColor);
-    frostGrad.addColorStop(0.08, frostColor);
-    frostGrad.addColorStop(0.92, frostColor);
-    frostGrad.addColorStop(1, rR > 0 ? "rgba(196, 230, 255, 0)" : frostColor);
+    const frostColor = isLight ? "rgba(255, 255, 255, 0.34)" : `rgba(196, 230, 255, ${0.13 + depthT * 0.06})`;
+    frostGrad.addColorStop(0, "rgba(196, 230, 255, 0)");
+    frostGrad.addColorStop(0.10, frostColor);
+    frostGrad.addColorStop(0.90, frostColor);
+    frostGrad.addColorStop(1, "rgba(196, 230, 255, 0)");
     ctx.strokeStyle = frostGrad;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 1.8;
     ctx.lineCap = "round";
     ctx.stroke();
 
-    // ② 半透霜雪主体轮廓（顶脊平滑贝塞尔曲线，底沿紧贴玻璃圆弧带极微 0.5~1.1px 融霜过渡）
+    // ② 半透霜雪主体轮廓（首尾从 edgeY 零高度平滑抬起并落回，末端 6–10px 顺圆弧自然收薄）
     ctx.beginPath();
     ctx.moveTo(first.x, first.edgeY);
-    ctx.lineTo(first.x, first.edgeY - first.h * 0.45);
     for (let i = 1; i < points.length; i += 1) {
         const prev = points[i - 1]!;
         const curr = points[i]!;
         ctx.quadraticCurveTo(prev.x, prev.topY, (prev.x + curr.x) * 0.5, (prev.topY + curr.topY) * 0.5);
     }
-    ctx.lineTo(last.x, last.edgeY - last.h * 0.45);
     ctx.lineTo(last.x, last.edgeY);
+    const maxMelt = isOverlay ? 0.45 : 0.9;
     for (let i = points.length - 1; i >= 0; i -= 1) {
         const p = points[i]!;
-        const melt = Math.min(1.15, p.h * 0.16) * p.cf * (0.7 + 0.3 * Math.sin(i * 0.9 + ledge.shimmerSeed));
+        const melt = Math.min(maxMelt, p.h * 0.14) * p.cf * (0.7 + 0.3 * Math.sin(i * 0.9 + ledge.shimmerSeed));
         ctx.lineTo(p.x, p.edgeY + melt);
     }
     ctx.closePath();
 
-    const bodyGrad = ctx.createLinearGradient(0, minTopY - 0.5, 0, maxEdgeY + 2);
+    const bodyGrad = ctx.createLinearGradient(0, minTopY - 0.5, 0, maxEdgeY + 1.5);
     if (isLight) {
         bodyGrad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
-        bodyGrad.addColorStop(0.58, "rgba(232, 243, 253, 0.72)");
-        bodyGrad.addColorStop(1, "rgba(176, 206, 234, 0.16)");
+        bodyGrad.addColorStop(0.58, "rgba(236, 246, 255, 0.72)");
+        bodyGrad.addColorStop(1, "rgba(176, 206, 234, 0.14)");
     } else {
-        bodyGrad.addColorStop(0, "rgba(232, 244, 255, 0.78)");
-        bodyGrad.addColorStop(0.55, "rgba(196, 222, 246, 0.52)");
-        bodyGrad.addColorStop(1, "rgba(148, 190, 230, 0.10)");
+        bodyGrad.addColorStop(0, `rgba(232, 244, 255, ${0.68 + depthT * 0.12})`);
+        bodyGrad.addColorStop(0.55, `rgba(196, 222, 246, ${0.44 + depthT * 0.10})`);
+        bodyGrad.addColorStop(1, "rgba(148, 190, 230, 0.08)");
     }
 
-    // 柔和冷蓝 AO 贴合投影，让雪轻压在毛玻璃上而不显脏重。
-    ctx.shadowColor = isLight ? "rgba(34, 72, 118, 0.18)" : "rgba(5, 16, 34, 0.45)";
-    ctx.shadowBlur = 4;
-    ctx.shadowOffsetY = 3;
+    // 薄雪轻投影（1px 偏移 / 2px 模糊），厚雪逐渐加深，自然贴合玻璃而不显脏重。
+    ctx.shadowColor = isLight
+        ? `rgba(34, 72, 118, ${0.10 + depthT * 0.08})`
+        : `rgba(5, 16, 34, ${0.28 + depthT * 0.16})`;
+    ctx.shadowBlur = 2 + depthT * 2;
+    ctx.shadowOffsetY = 1 + depthT * 1.4;
     ctx.fillStyle = bodyGrad;
     ctx.fill();
 
-    // ③ 仅在顶脊画极细冷白月光高光丝（底边不描边，消除贴纸切边感）
+    // ③ 极淡顶脊月光丝（两端渐隐到透明）
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
     ctx.beginPath();
-    ctx.moveTo(first.x, first.edgeY - first.h * 0.45);
+    ctx.moveTo(first.x, first.edgeY);
     for (let i = 1; i < points.length; i += 1) {
         const prev = points[i - 1]!;
         const curr = points[i]!;
         ctx.quadraticCurveTo(prev.x, prev.topY, (prev.x + curr.x) * 0.5, (prev.topY + curr.topY) * 0.5);
     }
-    ctx.lineTo(last.x, last.edgeY - last.h * 0.45);
+    ctx.lineTo(last.x, last.edgeY);
     const crestGrad = ctx.createLinearGradient(first.x, 0, last.x, 0);
-    const crestPeak = isLight ? "rgba(255, 255, 255, 0.88)" : "rgba(244, 250, 255, 0.48)";
+    const crestPeak = isLight ? "rgba(255, 255, 255, 0.80)" : `rgba(244, 250, 255, ${0.30 + depthT * 0.14})`;
     crestGrad.addColorStop(0, "rgba(244, 250, 255, 0)");
-    crestGrad.addColorStop(0.12, crestPeak);
-    crestGrad.addColorStop(0.88, crestPeak);
+    crestGrad.addColorStop(0.14, crestPeak);
+    crestGrad.addColorStop(0.86, crestPeak);
     crestGrad.addColorStop(1, "rgba(244, 250, 255, 0)");
     ctx.strokeStyle = crestGrad;
-    ctx.lineWidth = 0.7;
+    ctx.lineWidth = 0.65;
     ctx.stroke();
 
-    // 稀疏微闪冰晶
+    // 稀疏微闪冰晶（仅较厚雪脊出现）
     for (let i = 2; i < points.length - 2; i += 8) {
         const p = points[i]!;
-        if (p.h < 1.8) continue;
-        const sparkle = 0.18 + 0.42 * Math.max(0, Math.sin(t * 1.9 + i * 1.3 + ledge.shimmerSeed));
+        if (p.h < 2.2) continue;
+        const sparkle = 0.16 + 0.34 * Math.max(0, Math.sin(t * 1.9 + i * 1.3 + ledge.shimmerSeed));
         ctx.fillStyle = `rgba(248, 252, 255, ${sparkle})`;
         ctx.beginPath();
-        ctx.arc(p.x, p.edgeY - p.h * 0.62, 0.85, 0, Math.PI * 2);
+        ctx.arc(p.x, p.edgeY - p.h * 0.62, 0.8, 0, Math.PI * 2);
         ctx.fill();
     }
     ctx.restore();
 }
 
-function drawLedges(ctx: CanvasRenderingContext2D, isLight: boolean, t: number): void {
+function drawLedges(ctx: CanvasRenderingContext2D, isLight: boolean, t: number, overlayOnly: boolean): void {
     for (const ledge of world.ledges.values()) {
+        const isOverlay = ledge.kind === "dialog" || ledge.kind === "popover";
+        if (isOverlay !== overlayOnly) continue;
         const b = ledge.bins;
         const n = b.length;
         let segStart = -1;
@@ -242,7 +322,7 @@ function drawLedges(ctx: CanvasRenderingContext2D, isLight: boolean, t: number):
 }
 
 function drawLoose(ctx: CanvasRenderingContext2D, isLight: boolean): void {
-    const rgb = isLight ? "142, 178, 214" : "242, 249, 255";
+    const rgb = isLight ? "255, 255, 255" : "242, 249, 255";
     for (const p of world.looseParticles) {
         const fade = Math.max(0, 1 - p.life / p.maxLife);
         const a = p.alpha * fade;
@@ -275,11 +355,10 @@ function tick(now: number): void {
     lastTime = now;
     const t = now / 1000;
 
-    // 每 250ms 节流同步一次可见卡片与正文阅读区几何，兼顾分栏缩放、弹窗开关与 60fps 性能。
-    if (now - lastLedgeSync >= 250) {
+    // DOM 变更置脏时当帧立即同步几何（确保弹窗打开首帧与窄屏切列表当帧零错位），稳态下 250ms 节流刷新。
+    if (ledgesDirty || now - lastLedgeSync >= 250) {
         lastLedgeSync = now;
-        if (props.snowMode === "snow-ledge") world.syncLedges(props.context.readLedges(), world.ledges.size === 0);
-        readingZones = props.context.readReadingZones?.() ?? [];
+        syncSceneGeometry(world.ledges.size === 0);
     }
 
     world.step(dt, t, props.snowMode, props.snowRate, pointer);
@@ -295,13 +374,20 @@ function tick(now: number): void {
 
     if (bgCtx !== null) {
         bgCtx.clearRect(0, 0, world.width, world.height);
+        const clippedBg = clipOutsideOccluders(bgCtx, activeOccluders);
         drawFlakes(bgCtx, world.bgFlakes, isLight);
+        if (clippedBg) bgCtx.restore();
     }
     if (fgCtx !== null) {
         fgCtx.clearRect(0, 0, world.width, world.height);
-        if (props.snowMode === "snow-ledge") drawLedges(fgCtx, isLight, t);
+        // 底层卡片积雪、前景飘雪与扫起碎雪统一按打开弹窗的圆角轮廓反选裁切，绝不压在弹窗控件上。
+        const clippedFg = clipOutsideOccluders(fgCtx, activeOccluders);
+        if (props.snowMode === "snow-ledge") drawLedges(fgCtx, isLight, t, false);
         drawFlakes(fgCtx, world.fgFlakes, isLight);
         drawLoose(fgCtx, isLight);
+        if (clippedFg) fgCtx.restore();
+        // 弹窗/浮层自己的顶沿薄雪绘制在遮罩解除后，仅贴外圆角顶边。
+        if (props.snowMode === "snow-ledge") drawLedges(fgCtx, isLight, t, true);
     }
 
     rafId = requestAnimationFrame(tick);
@@ -318,6 +404,10 @@ function syncLoop(): void {
         lastTime = 0;
         rafId = requestAnimationFrame(tick);
     }
+}
+
+function markGeometryDirty(): void {
+    ledgesDirty = true;
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -355,8 +445,12 @@ function onVisibilityChange(): void {
 }
 
 watch(() => props.snowMode, (mode) => {
-    if (mode !== "snow-ledge") world.ledges.clear();
-    else if (mounted) world.syncLedges(props.context.readLedges(), true);
+    if (mode !== "snow-ledge") {
+        world.ledges.clear();
+        activeLedgeCount.value = 0;
+    } else if (mounted) {
+        syncSceneGeometry(true);
+    }
     syncLoop();
 });
 
@@ -385,8 +479,16 @@ onMounted(() => {
         forcedColorsQuery.addEventListener("change", updateMediaFlags);
         updateMediaFlags();
     }
+    if (typeof MutationObserver === "function" && document.body !== null) {
+        domObserver = new MutationObserver(() => {
+            ledgesDirty = true;
+        });
+        domObserver.observe(document.body, {childList: true, subtree: true});
+    }
     resizeCanvases();
     window.addEventListener("resize", resizeCanvases, {passive: true});
+    window.addEventListener("pointerdown", markGeometryDirty, {passive: true});
+    window.addEventListener("keydown", markGeometryDirty, {passive: true});
     window.addEventListener("pointermove", onPointerMove, {passive: true});
     window.addEventListener("pointerleave", onPointerLeave, {passive: true});
     window.addEventListener("input", onInputTyping, {passive: true});
@@ -397,7 +499,11 @@ onMounted(() => {
 onBeforeUnmount(() => {
     mounted = false;
     stopLoop();
+    domObserver?.disconnect();
+    domObserver = null;
     window.removeEventListener("resize", resizeCanvases);
+    window.removeEventListener("pointerdown", markGeometryDirty);
+    window.removeEventListener("keydown", markGeometryDirty);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerleave", onPointerLeave);
     window.removeEventListener("input", onInputTyping);
@@ -407,6 +513,7 @@ onBeforeUnmount(() => {
     forcedColorsQuery?.removeEventListener("change", updateMediaFlags);
     world.ledges.clear();
     world.looseParticles.length = 0;
+    activeOccluders = [];
     // 置零释放位图显存，满足热卸载与 L2 内存回收。
     for (const canvas of [bgCanvas.value, fgCanvas.value]) {
         if (canvas !== null) {
@@ -422,8 +529,14 @@ onBeforeUnmount(() => {
         <svg v-if="!highContrast" class="winter-stage__bokeh" viewBox="0 0 1200 620" preserveAspectRatio="xMidYMid slice">
             <defs>
                 <radialGradient id="wg-gold" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="#f5d061" stop-opacity="0.46" />
-                    <stop offset="52%" stop-color="#d4a23a" stop-opacity="0.16" />
+                    <stop offset="0%" stop-color="#f5d061" stop-opacity="0.44" />
+                    <stop offset="52%" stop-color="#d4a23a" stop-opacity="0.15" />
+                    <stop offset="100%" stop-color="#d4a23a" stop-opacity="0" />
+                </radialGradient>
+                <radialGradient id="wg-gold-tr" cx="50%" cy="50%" r="50%">
+                    <!-- 右上暖金克制收柔并偏外缘，避免叠在右栏深蓝玻璃上发灰橄榄 -->
+                    <stop offset="0%" stop-color="#f5d061" stop-opacity="0.30" />
+                    <stop offset="52%" stop-color="#d4a23a" stop-opacity="0.10" />
                     <stop offset="100%" stop-color="#d4a23a" stop-opacity="0" />
                 </radialGradient>
                 <radialGradient id="wg-red" cx="50%" cy="50%" r="50%">
@@ -440,24 +553,34 @@ onBeforeUnmount(() => {
                     <stop offset="0%" stop-color="#1cb597" stop-opacity="0" />
                     <stop offset="28%" stop-color="#1cb597" stop-opacity="0.22" />
                     <stop offset="58%" stop-color="#3c8ce0" stop-opacity="0.20" />
-                    <stop offset="82%" stop-color="#d4b252" stop-opacity="0.11" />
+                    <stop offset="82%" stop-color="#d4b252" stop-opacity="0.10" />
                     <stop offset="100%" stop-color="#1cb597" stop-opacity="0" />
                 </linearGradient>
             </defs>
-            <!-- 冬夜极光丝带 + 收敛后的冷暖圣诞散景灯火 + 底部松林剪影，供毛玻璃面板实时采样折射 -->
-            <path d="M-60,120 C190,30 380,210 660,96 C880,10 1050,140 1280,68 L1280,240 C1030,295 850,175 630,255 C360,348 160,185 -60,260 Z" fill="url(#wg-aurora)" />
-            <circle cx="95" cy="130" r="145" fill="url(#wg-gold)" />
-            <circle cx="240" cy="390" r="160" fill="url(#wg-ice)" />
-            <circle cx="135" cy="525" r="125" fill="url(#wg-red)" />
-            <circle cx="995" cy="140" r="150" fill="url(#wg-gold)" />
-            <circle cx="1110" cy="340" r="145" fill="url(#wg-red)" />
-            <circle cx="940" cy="495" r="160" fill="url(#wg-ice)" />
-            <circle cx="610" cy="65" r="125" fill="url(#wg-gold)" />
-            <path
-                d="M0,620 L0,528 L38,476 L74,528 L118,452 L164,522 L210,468 L260,540 L340,502 L415,552 L520,520 L640,556 L770,506 L845,546 L912,464 L968,530 L1026,448 L1082,522 L1138,478 L1200,534 L1200,620 Z"
-                :fill="context.appearance.value === 'light' ? '#5c86b0' : '#051318'"
-                :opacity="context.appearance.value === 'light' ? 0.16 : 0.56"
-            />
+            <!-- 冬夜极光丝带 + 收敛后的冷暖圣诞散景灯火 + 底部双层远山松林剪影，供毛玻璃面板实时采样折射 -->
+            <g class="winter-stage__lights">
+                <path d="M-60,120 C190,30 380,210 660,96 C880,10 1050,140 1280,68 L1280,240 C1030,295 850,175 630,255 C360,348 160,185 -60,260 Z" fill="url(#wg-aurora)" />
+                <circle cx="95" cy="130" r="145" fill="url(#wg-gold)" />
+                <circle cx="240" cy="390" r="160" fill="url(#wg-ice)" />
+                <circle cx="135" cy="525" r="125" fill="url(#wg-red)" />
+                <circle cx="1105" cy="100" r="155" fill="url(#wg-gold-tr)" />
+                <circle cx="1125" cy="340" r="140" fill="url(#wg-red)" />
+                <circle cx="940" cy="495" r="160" fill="url(#wg-ice)" />
+                <circle cx="610" cy="65" r="120" fill="url(#wg-gold-tr)" />
+            </g>
+            <g class="winter-stage__mountains">
+                <path
+                    v-if="context.appearance.value === 'light'"
+                    d="M0,620 L0,502 L86,448 L170,492 L274,432 L386,488 L492,456 L610,498 L724,440 L842,494 L956,436 L1076,486 L1200,454 L1200,620 Z"
+                    fill="#6c96be"
+                    opacity="0.22"
+                />
+                <path
+                    d="M0,620 L0,528 L38,476 L74,528 L118,452 L164,522 L210,468 L260,540 L340,502 L415,552 L520,520 L640,556 L770,506 L845,546 L912,464 L968,530 L1026,448 L1082,522 L1138,478 L1200,534 L1200,620 Z"
+                    :fill="context.appearance.value === 'light' ? '#4a759e' : '#051318'"
+                    :opacity="context.appearance.value === 'light' ? 0.30 : 0.56"
+                />
+            </g>
         </svg>
         <canvas ref="bgCanvas" class="winter-stage__canvas" />
     </div>
@@ -469,6 +592,8 @@ onBeforeUnmount(() => {
             aria-hidden="true"
             data-winter-glass-stage="active"
             :data-snow-mode="snowMode"
+            :data-active-ledges="activeLedgeCount"
+            :data-active-occluders="activeOccluderCount"
         />
     </Teleport>
 </template>
@@ -488,12 +613,19 @@ onBeforeUnmount(() => {
     inset: 0;
     width: 100%;
     height: 100%;
-    filter: blur(14px);
     opacity: 1;
 }
 
+.winter-stage__lights {
+    filter: blur(14px);
+}
+
+.winter-stage__mountains {
+    filter: blur(2.5px);
+}
+
 .winter-stage__bg[data-appearance="light"] .winter-stage__bokeh {
-    opacity: 0.45;
+    opacity: 0.68;
 }
 
 .winter-stage__canvas,

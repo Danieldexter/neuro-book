@@ -41,7 +41,7 @@ interface Props {
 
 - `snowMode === "off"`、`document.hidden`、`prefers-reduced-motion: reduce` 或 `prefers-contrast: more` / `forced-colors: active` 时立即取消 `requestAnimationFrame` 并清空画布，零 CPU 占用；
 - `snowMode === "snow"` 时仅绘制背景与前景轻飘雪，不建高度场也不监听扫雪；
-- `snowMode === "snow-ledge"`（默认）时开启完整积雪积累、圆角边沿滑落与鼠标扫雪。
+- `snowMode === "snow-ledge"`（默认）时开启完整积雪积累、圆角边沿滑落与鼠标扫雪；打开弹窗/浮层时按其圆角轮廓建立反选裁切，弹窗内部控件区零飘雪与零碎雪，弹窗顶沿保留薄雪；桌面卡片切换为窄屏列表时当帧清除旧承接面。
 
 ## 不支持
 
@@ -50,4 +50,4 @@ interface Props {
 ## 隐藏通道理由
 
 - `env:portal`：前景飘雪与积雪画布必须传送到 `body` 才能跨卡片与浮层顶沿绘制，避免被局部 `overflow: hidden` 裁切；目标固定为 `body`，卸载时自动移除。
-- `env:global` / `env:timer`：需要被动监听 `pointermove`、`resize`、`visibilitychange`、`input` 与 `requestAnimationFrame` 驱动 60fps Canvas；所有监听与帧回调均在 `onBeforeUnmount` 中完整撤回并将画布宽高置零回收显存。
+- `env:global` / `env:timer`：需要被动监听 `pointermove`、`pointerdown`、`keydown`、`resize`、`visibilitychange`、`input`、轻量 `MutationObserver`（仅置几何脏标志、由 `requestAnimationFrame` 合批同步）与 60fps Canvas 动画；所有监听、观察器与帧回调均在 `onBeforeUnmount` 中完整撤回并将画布宽高置零回收显存。

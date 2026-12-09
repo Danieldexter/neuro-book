@@ -103,6 +103,9 @@ function onPick(id: string): void {
     grid.value?.focus({preventScroll: true});
     emit("update:activeId", id);
 }
+
+/** 路径按 `/`、`\` 切段并配合 `<wbr />`，优先在目录分隔符处换行，避免末级目录名（如 NeuroBook）被拆词。 */
+const createWhereParts = computed(() => text("shelfCards.createWhere", {library: props.library}).split(/(?<=[/\\])/u).filter((segment) => segment.length > 0));
 </script>
 
 <template>
@@ -139,7 +142,7 @@ function onPick(id: string): void {
             <span class="shelf-ghost__text">
                 <span class="shelf-ghost__title">{{ text('shelfCards.create') }}</span>
                 <span class="shelf-ghost__blurb">{{ text('shelfCards.createText') }}</span>
-                <span class="shelf-ghost__foot">{{ text('shelfCards.createWhere', {library}) }}</span>
+                <span class="shelf-ghost__foot"><template v-for="(part, idx) in createWhereParts" :key="idx">{{ part }}<wbr v-if="idx < createWhereParts.length - 1" /></template></span>
             </span>
         </div>
     </div>
@@ -150,7 +153,7 @@ function onPick(id: string): void {
             <span class="shelf-ghost__text">
                 <span class="shelf-ghost__title">{{ text('shelfCards.create') }}</span>
                 <span class="shelf-ghost__blurb">{{ text('shelfCards.createText') }}</span>
-                <span class="shelf-ghost__foot">{{ text('shelfCards.createWhere', {library}) }}</span>
+                <span class="shelf-ghost__foot"><template v-for="(part, idx) in createWhereParts" :key="idx">{{ part }}<wbr v-if="idx < createWhereParts.length - 1" /></template></span>
             </span>
         </button>
         <button type="button" class="shelf-ghost" data-shelf-add @click="emit('add-existing')">
@@ -247,7 +250,7 @@ function onPick(id: string): void {
 .shelf-ghost__foot {
     margin-top: auto;
     padding-top: var(--space-3);
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     color: var(--text-muted);
     font-size: var(--text-xs);
 }
