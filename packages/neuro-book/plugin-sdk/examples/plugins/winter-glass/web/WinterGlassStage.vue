@@ -421,26 +421,43 @@ onBeforeUnmount(() => {
     <div class="winter-stage__bg" aria-hidden="true" data-winter-glass-bg :data-appearance="context.appearance.value">
         <svg v-if="!highContrast" class="winter-stage__bokeh" viewBox="0 0 1200 620" preserveAspectRatio="xMidYMid slice">
             <defs>
-                <radialGradient id="wg-glow-pine" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="#1ca88a" stop-opacity="0.28" />
-                    <stop offset="55%" stop-color="#126e5c" stop-opacity="0.10" />
-                    <stop offset="100%" stop-color="#126e5c" stop-opacity="0" />
+                <radialGradient id="wg-gold" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#f5d061" stop-opacity="0.46" />
+                    <stop offset="52%" stop-color="#d4a23a" stop-opacity="0.16" />
+                    <stop offset="100%" stop-color="#d4a23a" stop-opacity="0" />
                 </radialGradient>
-                <radialGradient id="wg-glow-ice" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="#3c9be0" stop-opacity="0.26" />
-                    <stop offset="55%" stop-color="#1f5d96" stop-opacity="0.10" />
-                    <stop offset="100%" stop-color="#1f5d96" stop-opacity="0" />
+                <radialGradient id="wg-red" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#c93b47" stop-opacity="0.36" />
+                    <stop offset="55%" stop-color="#8c202a" stop-opacity="0.12" />
+                    <stop offset="100%" stop-color="#8c202a" stop-opacity="0" />
                 </radialGradient>
-                <radialGradient id="wg-glow-hearth" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="#e5bc64" stop-opacity="0.20" />
-                    <stop offset="55%" stop-color="#b88430" stop-opacity="0.07" />
-                    <stop offset="100%" stop-color="#b88430" stop-opacity="0" />
+                <radialGradient id="wg-ice" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#7cd4f6" stop-opacity="0.38" />
+                    <stop offset="55%" stop-color="#2574a9" stop-opacity="0.12" />
+                    <stop offset="100%" stop-color="#2574a9" stop-opacity="0" />
                 </radialGradient>
+                <linearGradient id="wg-aurora" x1="0%" y1="0%" x2="100%" y2="30%">
+                    <stop offset="0%" stop-color="#1cb597" stop-opacity="0" />
+                    <stop offset="28%" stop-color="#1cb597" stop-opacity="0.22" />
+                    <stop offset="58%" stop-color="#3c8ce0" stop-opacity="0.20" />
+                    <stop offset="82%" stop-color="#d4b252" stop-opacity="0.11" />
+                    <stop offset="100%" stop-color="#1cb597" stop-opacity="0" />
+                </linearGradient>
             </defs>
-            <!-- 三处大半径低透明冬夜氛围底光（冷松绿、冰湖蓝、极淡壁炉暖金），为悬浮毛玻璃提供柔和折射底光 -->
-            <circle cx="190" cy="150" r="290" fill="url(#wg-glow-pine)" />
-            <circle cx="980" cy="210" r="320" fill="url(#wg-glow-ice)" />
-            <circle cx="260" cy="540" r="260" fill="url(#wg-glow-hearth)" />
+            <!-- 冬夜极光丝带 + 收敛后的冷暖圣诞散景灯火 + 底部松林剪影，供毛玻璃面板实时采样折射 -->
+            <path d="M-60,120 C190,30 380,210 660,96 C880,10 1050,140 1280,68 L1280,240 C1030,295 850,175 630,255 C360,348 160,185 -60,260 Z" fill="url(#wg-aurora)" />
+            <circle cx="95" cy="130" r="145" fill="url(#wg-gold)" />
+            <circle cx="240" cy="390" r="160" fill="url(#wg-ice)" />
+            <circle cx="135" cy="525" r="125" fill="url(#wg-red)" />
+            <circle cx="995" cy="140" r="150" fill="url(#wg-gold)" />
+            <circle cx="1110" cy="340" r="145" fill="url(#wg-red)" />
+            <circle cx="940" cy="495" r="160" fill="url(#wg-ice)" />
+            <circle cx="610" cy="65" r="125" fill="url(#wg-gold)" />
+            <path
+                d="M0,620 L0,528 L38,476 L74,528 L118,452 L164,522 L210,468 L260,540 L340,502 L415,552 L520,520 L640,556 L770,506 L845,546 L912,464 L968,530 L1026,448 L1082,522 L1138,478 L1200,534 L1200,620 Z"
+                :fill="context.appearance.value === 'light' ? '#5c86b0' : '#051318'"
+                :opacity="context.appearance.value === 'light' ? 0.16 : 0.56"
+            />
         </svg>
         <canvas ref="bgCanvas" class="winter-stage__canvas" />
     </div>
@@ -471,12 +488,12 @@ onBeforeUnmount(() => {
     inset: 0;
     width: 100%;
     height: 100%;
-    filter: blur(28px);
-    opacity: 0.95;
+    filter: blur(14px);
+    opacity: 1;
 }
 
 .winter-stage__bg[data-appearance="light"] .winter-stage__bokeh {
-    opacity: 0.65;
+    opacity: 0.45;
 }
 
 .winter-stage__canvas,

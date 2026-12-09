@@ -100,6 +100,12 @@ test("外置 winter-glass 皮肤：单层冰透毛玻璃、前景飘雪积雪穿
 
     const cardBlur = await page.locator(".workbench-surface__card[data-panel-role]").first().evaluate((el) => getComputedStyle(el).backdropFilter);
     expect(cardBlur).toContain("blur(");
+    const pageBg = await page.locator(".nb-workbench-page").evaluate((el) => getComputedStyle(el).backgroundImage);
+    expect(pageBg).toContain("radial-gradient(");
+    const bokehBox = await page.locator("[data-winter-glass-bg] svg").boundingBox();
+    expect(bokehBox).not.toBeNull();
+    expect(bokehBox!.width).toBeGreaterThanOrEqual(1400);
+    expect(bokehBox!.height).toBeGreaterThanOrEqual(800);
 
     // 2. 点击打开章节、滑过卡片顶沿扫雪并验证点击与正文编辑完全零遮挡
     const folder = page.locator("[data-explorer-row=\"project://notes\"]");
